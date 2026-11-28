@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .ocr_segment_matcher import NOT_FOUND as OCR_NOT_FOUND
+
 
 _TIMESTAMP = r"(\d+):([0-5]\d):([0-5]\d)[,.](\d{1,3})"
 _CUE_TIME = re.compile(rf"^\s*{_TIMESTAMP}\s*-->\s*{_TIMESTAMP}(?:\s+.*)?$")
@@ -43,7 +45,7 @@ def _seconds(parts: tuple[str, ...]) -> float:
     )
 
 
-def read_srt(path: Path) -> list[dict[str, Any]]:
+def read_srt(path: Path, *, ocr: bool = False) -> list[dict[str, Any]]:
     blocks = re.split(r"\n\s*\n", _read_text(path).replace("\r\n", "\n").strip())
     if not blocks or not blocks[0].strip():
         raise ValueError("SRT không có mục phụ đề nào.")
@@ -63,6 +65,9 @@ def read_srt(path: Path) -> list[dict[str, Any]]:
         speaker_id = speaker_match.group(1) if speaker_match else "SPEAKER_UNKNOWN"
         if speaker_match:
             text = text[speaker_match.end():].strip()
+        if ocr and text == OCR_NOT_FOUND and start <= end:
+            start = end
+            text = ""
         empty_point = not text and end == start
         if end <= start and not empty_point:
             raise ValueError(f"Mục SRT {cue_number}: End phải lớn hơn Start.")

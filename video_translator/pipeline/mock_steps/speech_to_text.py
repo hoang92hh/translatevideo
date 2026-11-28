@@ -75,8 +75,8 @@ def _merge_contained_adjacent_segments(
     return merged
 
 
-def _convert_srt(state: ProjectState, srt_path: Path) -> StepResult:
-    rows = read_srt(srt_path)
+def _convert_srt(state: ProjectState, srt_path: Path, *, ocr: bool) -> StepResult:
+    rows = read_srt(srt_path, ocr=ocr)
     segments = [
         Segment(
             id=int(row["id"]), start=float(row["start"]), end=float(row["end"]),
@@ -153,7 +153,7 @@ def execute(
             raise FileNotFoundError(f"Không tìm thấy SRT của video: {selected_srt}. Hãy chạy Step 1.5 trước.")
         if ocr_enabled and srt_path.is_file() and ocr_path.stat().st_mtime_ns < srt_path.stat().st_mtime_ns:
             raise ValueError(f"Bản OCR cũ hơn SRT Whisper: {ocr_path}. Hãy chạy lại Step 1.5 để cập nhật.")
-        return _convert_srt(state, selected_srt)
+        return _convert_srt(state, selected_srt, ocr=ocr_enabled)
 
     batch_session = str(settings.get("_batch_model_session", ""))
     provider = str(settings["provider"])

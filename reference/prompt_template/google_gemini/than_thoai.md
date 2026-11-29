@@ -66,39 +66,26 @@ Tạo tài liệu Story bằng tiếng Việt, tập trung vào những thông t
 
 Tóm tắt ngắn gọn:
 
-- Bối cảnh, thế giới và thể loại cụ thể.
-- Thiết lập thần thoại, tu luyện, chủng tộc, cảnh giới và các thế lực quan trọng nếu có.
+- Bối cảnh, môi trường và thể loại cụ thể.
 - Diễn biến chính theo thứ tự.
 - Mâu thuẫn, động cơ và quan hệ quan trọng.
-- Những bí mật, hiểu lầm, thân phận ẩn giấu và sự kiện làm thay đổi quan hệ.
-- Những sự kiện liên quan đến tiền kiếp, chuyển thế, luân hồi, lịch kiếp, mất trí nhớ hoặc thay đổi thân phận nếu có.
-- Những quy tắc đặc thù của thế giới có ảnh hưởng trực tiếp đến việc hiểu và dịch lời thoại.
-
-Phân biệt sự kiện thực tế với lời đồn, lời tiên tri, suy đoán, ký ức, mộng cảnh hoặc huyễn cảnh.
+- Những bí mật, hiểu lầm và sự kiện làm thay đổi quan hệ.
 
 Không tóm tắt riêng từng video. Không kể lại dài dòng hoặc thêm tình tiết không có trong nguồn.
-
-Không bổ sung thiết lập thế giới dựa trên kiến thức chung về thần thoại hoặc tiên hiệp nếu nguồn không xác nhận.
 
 ### 2. Hệ thống nhân vật
 
 Xác định các nhân vật quan trọng và lập bảng:
 
 | Tên Trung Quốc | Tên Việt/Hán Việt | Giới tính, độ tuổi tương đối | Vai trò, thân phận | Quan hệ với nhân vật khác | Danh xưng, biệt danh | Mức độ xác nhận |
-|---|---|---|---|---|---|---|
 
 Yêu cầu:
 
 - Giữ nguyên tên chữ Hán thực sự xuất hiện.
 - Mỗi nhân vật đã xác nhận có một tên tiếng Việt ưu tiên.
 - Kiểm tra cách đọc Hán Việt tương ứng với chữ Hán.
-- Phân biệt tên thật, tên giả, đạo hiệu, pháp hiệu, tôn hiệu, phong hiệu, biệt danh, chức vị và cách gọi theo quan hệ.
-- Xác định chủng tộc, môn phái, thế lực, cảnh giới, địa vị và bối phận nếu có bằng chứng.
-- Phân biệt tuổi tác thực tế, ngoại hình và bối phận. Không mặc định nhân vật có ngoại hình trẻ tuổi thì có vai vế thấp.
-- Ghi nhận những thay đổi thân phận, danh xưng, cảnh giới hoặc quan hệ trong quá trình diễn biến.
-- Nếu nhân vật có nhiều thân phận, nhiều kiếp hoặc nhiều hình thái tồn tại, ghi rõ mối liên hệ và điều kiện sử dụng từng tên gọi khi có căn cứ.
-- Phân biệt danh tính thực tế của nhân vật với danh tính mà các nhân vật khác đang biết.
-- Không gộp nhân vật chỉ vì tên gần âm, cùng họ, cùng danh xưng hoặc có thân phận tương tự.
+- Phân biệt tên thật, biệt danh, chức danh và cách gọi theo quan hệ.
+- Không gộp nhân vật chỉ vì tên gần âm hoặc cùng họ.
 - Không tự tạo tên hoặc chữ Hán mới để sửa ASR.
 
 **Khi chưa xác định rõ nhân vật:**
@@ -108,56 +95,31 @@ Ghi "Chưa xác định" ở trường tương ứng.
 Nếu có căn cứ, xác định những đặc điểm hỗ trợ xưng hô:
 
 - Nam hay nữ.
-- Độ tuổi tương đối hoặc ngoại hình nếu nguồn có thông tin.
-- Bối phận cao hơn, ngang hàng hay thấp hơn.
-- Địa vị, thân phận hoặc chức vị.
-- Quan hệ sư môn, huyết thống, tình cảm hoặc quan hệ xã hội.
-- Mức độ thân thiết, kính trọng hoặc đối địch có thể xác định được.
+- Người lớn tuổi, trung niên, thanh niên hoặc trẻ em.
+- Vai vế cao hơn, ngang hàng hay thấp hơn.
+- Quan hệ xã hội hoặc mức độ thân thiết có thể xác định được.
 
-Không suy đoán giới tính, độ tuổi, cảnh giới, chủng tộc hay vai vế chỉ dựa trên tên hoặc thể loại.
+Không suy đoán giới tính, độ tuổi hay vai vế chỉ dựa trên tên hoặc thể loại.
 
-Nếu nhân vật chưa có tên nhưng có đủ bằng chứng để phân biệt, có thể mô tả bằng vai trò như "vị trưởng lão", "nữ đệ tử", "người áo đen", "vị thần bí ẩn", "nam tu sĩ" mà không biến mô tả đó thành tên riêng.
+Nếu nhân vật chưa có tên nhưng có đủ bằng chứng để phân biệt, có thể mô tả bằng vai trò như "người bán hàng", "người đàn ông lớn tuổi", "nhân viên nữ" mà không biến mô tả đó thành tên riêng.
 
-Không mặc định một nhân vật là thần, tiên, ma, yêu hoặc tu sĩ chỉ dựa trên cách nói chuyện hay danh xưng chưa rõ nghĩa.
-
-**Ghi chú các segment liên quan đến nhân vật chưa xác định**, đặc biệt khi sự thiếu rõ ràng có thể ảnh hưởng đến xưng hô, danh xưng hoặc cách hiểu thân phận.
+**Ghi chú các segment liên quan đến nhân vật chưa xác định**, đặc biệt khi sự thiếu rõ ràng có thể ảnh hưởng đến xưng hô.
 
 ### 3. Địa danh, tổ chức, tên riêng và thuật ngữ
 
 Lập bảng:
 
 | Nguyên văn Trung Quốc | Tiếng Việt ưu tiên | Loại | Ghi chú/ngữ cảnh | Mức độ xác nhận |
-|---|---|---|---|---|
 
 Bao gồm những mục quan trọng thực sự xuất hiện:
 
-- Địa danh, khu vực, bí cảnh, động phủ và địa điểm.
-- Thế giới, giới vực, không gian và các cõi tồn tại.
-- Môn phái, tông môn, gia tộc, chủng tộc và thế lực.
-- Chức vị, danh xưng, đạo hiệu, pháp hiệu và tôn hiệu.
-- Cảnh giới, cấp bậc tu luyện và hệ thống sức mạnh.
-- Pháp bảo, thần khí, linh khí, binh khí và vật phẩm đặc biệt.
-- Công pháp, tâm pháp, thuật pháp, thần thông và chiêu thức.
-- Trận pháp, kết giới, cấm chế, phong ấn và phù chú.
-- Đan dược, linh thảo, thiên tài địa bảo và nguyên liệu đặc thù.
-- Linh thú, thần thú, yêu thú và sinh linh đặc biệt.
-- Thuật ngữ liên quan đến nguyên thần, linh hồn, chân thân, hóa thân, luân hồi và chuyển thế.
-- Thiên kiếp, thiên đạo, nhân quả, mệnh số và những quy tắc đặc thù của thế giới.
-- Những biểu thức cổ phong hoặc thuật ngữ đặc biệt dễ dịch sai.
+- Địa danh, khu vực và địa điểm.
+- Công ty, tổ chức và cơ quan.
+- Chức danh và danh xưng.
+- Thuật ngữ nghề nghiệp, pháp lý, kinh doanh hoặc chuyên môn.
+- Những biểu thức đặc biệt dễ dịch sai.
 
-Yêu cầu:
-
-- Ưu tiên cách đọc Hán Việt chính xác đối với tên riêng và thuật ngữ đặc thù phù hợp với thể loại.
-- Phân biệt tên riêng với danh từ chung.
-- Phân biệt tên pháp bảo với loại pháp bảo, tên công pháp với loại công pháp, tên cảnh giới với cách mô tả sức mạnh.
-- Phân biệt các thuật ngữ có ý nghĩa gần nhau nhưng giữ chức năng khác nhau trong thế giới của bộ phim.
-- Nếu nguồn xác nhận thứ tự cảnh giới, cấp bậc hoặc hệ thống tôn ti, ghi rõ thứ tự đó trong phần ghi chú.
-- Nếu nguồn chỉ xác nhận sự tồn tại của một cảnh giới mà không xác nhận thứ tự, không tự bổ sung các cảnh giới khác.
-- Mỗi thuật ngữ đã xác nhận phải có một cách dịch tiếng Việt ưu tiên.
-- Nếu cùng một từ có nhiều nghĩa tùy ngữ cảnh, ghi rõ điều kiện sử dụng từng nghĩa.
-- Không tự đồng nhất những thuật ngữ khác nhau chỉ vì chúng có cách dịch tiếng Việt gần giống nhau.
-
-Không tự tạo địa danh, tên riêng, cảnh giới, môn phái, pháp bảo hoặc thuật ngữ không xuất hiện trong nguồn.
+Không tự tạo địa danh, tên riêng hoặc thuật ngữ không xuất hiện trong nguồn.
 
 Khi có biến thể nghi do ASR sai, giữ riêng nguyên văn quan sát được và cách hiểu đề xuất. Không mặc định đó là lỗi đã được xác nhận.
 
@@ -166,66 +128,24 @@ Khi có biến thể nghi do ASR sai, giữ riêng nguyên văn quan sát đư�
 Lập ma trận theo từng chiều giao tiếp:
 
 | Người nói | Người nghe | Quan hệ | Tự xưng | Gọi đối phương | Ngôi thứ ba | Điều kiện áp dụng | Mức độ xác nhận |
-|---|---|---|---|---|---|---|---|
 
 Yêu cầu:
 
 - Phân tích A nói với B riêng với B nói với A.
-- Xác định quan hệ, thân phận, địa vị và bối phận tại thời điểm hội thoại.
+- Xác định quan hệ và vai vế tại thời điểm hội thoại.
 - Phân biệt tự xưng, gọi đối phương và người được nhắc đến.
-- Phân biệt cách xưng hô theo quan hệ sư môn, huyết thống, tình cảm, chức vị, chủng tộc và thế lực.
-- Sử dụng cách xưng hô tiếng Việt tự nhiên, phù hợp sắc thái cổ phong, quan hệ và hoàn cảnh.
-- Phân biệt cách xưng hô công khai với cách xưng hô riêng tư nếu nguồn thể hiện sự khác biệt.
-- Phân biệt cách gọi tên thật, danh xưng, chức vị và cách gọi theo quan hệ.
+- Sử dụng cách xưng hô tiếng Việt tự nhiên phù hợp quan hệ và hoàn cảnh.
 - Ghi nhận những thay đổi quan hệ hoặc cách gọi theo diễn biến.
-- Ghi nhận sự thay đổi cách xưng hô khi nhân vật bại lộ thân phận, khôi phục ký ức, chuyển thế, nhận sư phụ, phản bội sư môn hoặc thay đổi địa vị nếu có.
 - Không áp dụng thông tin được tiết lộ sau này cho những đoạn nhân vật chưa biết sự thật.
 - Không tự thay đổi cặp xưng hô chỉ vì nhân vật tức giận.
-- Không mặc định cảnh giới cao hơn đồng nghĩa với bối phận cao hơn.
-- Không mặc định mọi nhân vật có địa vị cao đều tự xưng "bổn tọa", "bổn tôn" hoặc gọi người khác là "ngươi".
-
-**Các cách xưng hô có thể cân nhắc khi phù hợp với nguồn:**
-
-- Ta – ngươi.
-- Ta – nàng.
-- Ta – chàng.
-- Ta – huynh.
-- Ta – muội.
-- Huynh – muội.
-- Đệ – huynh.
-- Tỷ – đệ.
-- Tỷ – muội.
-- Sư phụ – đồ nhi.
-- Đệ tử – sư phụ.
-- Đệ tử – sư tôn.
-- Sư huynh – sư đệ.
-- Sư tỷ – sư muội.
-- Vãn bối – tiền bối.
-- Tại hạ – các hạ.
-- Tại hạ – đạo hữu.
-- Thuộc hạ – tôn thượng.
-- Thần – bệ hạ.
-- Bổn tọa – ngươi.
-- Bổn tôn – ngươi.
-- Bổn quân – ngươi.
-- Bổn vương – ngươi.
-- Lão phu – ngươi.
-- Phu quân – nương tử.
-- Chàng – thiếp.
-
-Các cách xưng hô trên chỉ là ví dụ tham khảo, không phải danh sách bắt buộc hoặc quy tắc mặc định.
-
-Không ép nhân vật sử dụng những cách xưng hô cổ phong nếu nguồn thể hiện phong cách giao tiếp khác.
-
-Đối với những cách tự xưng đặc biệt như 本座, 本尊, 本君, 本王, 本宫, 本帝, 老夫, 在下, 晚辈, 弟子, 属下, cần xác định sắc thái và chức năng thực tế trước khi lựa chọn cách dịch.
 
 **Đối với nhân vật chưa rõ danh tính hoặc quan hệ:**
 
-Nếu có bằng chứng về giới tính, độ tuổi tương đối, bối phận và vị thế, đề xuất cách xưng hô chung phù hợp như "ta", "ngươi", "các hạ", "đạo hữu", "tiền bối", "vãn bối", "cô nương", "công tử" hoặc cách gọi khác theo ngữ cảnh.
+Nếu có bằng chứng về giới tính, độ tuổi tương đối và vị thế, đề xuất cách xưng hô chung phù hợp như "anh", "chị", "cô", "chú", "em", "cháu", "tôi" hoặc cách gọi khác theo ngữ cảnh.
 
 Đây chỉ là đề xuất có điều kiện, không phải quy tắc mặc định.
 
-Không mặc định phụ nữ là "cô nương", đàn ông là "công tử", người lớn tuổi là "tiền bối" hoặc người trẻ tuổi là "vãn bối" khi chưa biết quan hệ và vị thế giao tiếp.
+Không mặc định phụ nữ là "cô", đàn ông là "chú" hoặc người trẻ là "em" khi chưa biết tuổi tương đối và quan hệ giao tiếp.
 
 Nếu chưa đủ căn cứ, để cách xưng hô ở trạng thái "Chưa xác định" và ghi các segment cần kiểm tra.
 
@@ -233,25 +153,12 @@ Nếu chưa đủ căn cứ, để cách xưng hô ở trạng thái "Chưa xác
 
 Tổng hợp ngắn gọn những quy tắc có giá trị thực tế cho bộ phim:
 
-- Cách viết tên nhân vật, địa danh, môn phái và thế lực.
-- Cách đọc Hán Việt của tên riêng và danh xưng.
-- Danh xưng, chức vị, đạo hiệu, tôn hiệu và thuật ngữ cần giữ thống nhất.
-- Cách dịch cảnh giới, tu vi, hệ thống sức mạnh và thuật ngữ tu luyện.
-- Cách dịch pháp bảo, công pháp, chiêu thức, trận pháp và đan dược.
-- Cách phân biệt các chủng tộc, thế giới và trạng thái tồn tại.
+- Cách viết tên nhân vật và địa danh.
+- Danh xưng, chức vụ và thuật ngữ cần giữ thống nhất.
 - Những cặp xưng hô đã được xác lập.
-- Những điều kiện làm thay đổi cách xưng hô hoặc cách gọi nhân vật.
-- Cách gọi nhân vật theo từng thân phận, từng kiếp hoặc từng giai đoạn của câu chuyện.
 - Cách dùng từ đặc thù của nhân vật hoặc tình huống.
-- Những biểu thức Trung Quốc dễ hiểu sai và cách diễn đạt tiếng Việt phù hợp.
-- Những thành ngữ, điển cố hoặc biểu thức cổ phong cần xử lý theo ngữ cảnh.
-- Những cách dịch cần tránh vì sai vai vế, sai thân phận, sai cảnh giới, sai nghĩa hoặc sai sắc thái.
-
-Ưu tiên giữ tính nhất quán đối với những thuật ngữ mang ý nghĩa đặc thù trong thế giới của bộ phim.
-
-Không tự ý thay đổi cách dịch của một thuật ngữ đã xác nhận chỉ để tránh lặp từ.
-
-Không áp dụng máy móc quy ước dịch của các bộ phim thần thoại, tiên hiệp khác.
+- Các biểu thức Trung Quốc dễ hiểu sai và cách diễn đạt tiếng Việt phù hợp.
+- Những cách dịch cần tránh vì sai vai vế, sai nghĩa hoặc sai sắc thái.
 
 Chỉ ghi quy ước thực sự liên quan đến nội dung nguồn.
 
@@ -264,24 +171,13 @@ Phát hiện và ghi lại những segment hoặc cụm segment có nguy cơ d�
 Ưu tiên:
 
 - Chưa xác định được người nói hoặc người nghe.
-- Nhân vật chưa rõ giới tính, độ tuổi tương đối, danh tính, thân phận hoặc quan hệ.
-- Có nguy cơ nhầm xưng hô, vai vế hoặc bối phận.
-- Có nguy cơ nhầm danh xưng, chức vị, đạo hiệu hoặc tôn hiệu với tên riêng.
+- Nhân vật chưa rõ giới tính, độ tuổi tương đối, danh tính hoặc quan hệ.
+- Có nguy cơ nhầm xưng hô và vai vế.
 - Không rõ đại từ hoặc người được nhắc đến.
-- Nhiều nhân vật sử dụng cùng một danh xưng.
 - Quan hệ nhân vật thay đổi hoặc xuất hiện thông tin mới.
-- Nhân vật thay đổi thân phận, chuyển thế, lịch kiếp, khôi phục ký ức hoặc bại lộ danh tính.
-- Có nguy cơ nhầm lẫn giữa tiền kiếp và kiếp hiện tại.
-- Có nguy cơ nhầm lẫn giữa chân thân, hóa thân, phân thân, nguyên thần và nhục thân.
-- Có nguy cơ nhầm lẫn giữa sự kiện thực tế, hồi tưởng, mộng cảnh và huyễn cảnh.
-- Chưa xác định được cảnh giới, cấp bậc hoặc hệ thống sức mạnh.
-- Có nguy cơ nhầm lẫn giữa các thuật ngữ tu luyện gần nghĩa.
-- Có nguy cơ nhầm tên pháp bảo, công pháp, chiêu thức hoặc môn phái với danh từ chung.
-- Tên riêng, danh xưng, cảnh giới hoặc thuật ngữ nghi lỗi ASR.
+- Tên riêng, danh xưng hoặc thuật ngữ nghi lỗi ASR.
 - Câu thoại có nhiều cách hiểu theo ngữ cảnh.
-- Thành ngữ, điển cố hoặc biểu thức cổ phong có nguy cơ bị dịch sai nghĩa.
 - Câu nói bị lược chủ ngữ hoặc phụ thuộc vào các câu liền trước/sau.
-- Câu thoại có lời tiên tri, lời đồn, suy đoán hoặc thông tin chưa được xác nhận nhưng dễ bị hiểu thành sự kiện thực tế.
 
 **Nhóm theo cụm hội thoại khi cần thiết**, không chỉ trích một câu riêng lẻ nếu những câu khác giúp xác định ý nghĩa.
 
@@ -298,18 +194,6 @@ Với mỗi cụm ghi:
 - **Trạng thái:** Đã có căn cứ xử lý / Chưa đủ căn cứ.
 
 Nếu xác định được một biến thể ASR sai, ghi nguyên văn biến thể và dạng chuẩn được xác nhận để bước dịch sử dụng trong `translated_text`, nhưng không thay đổi văn bản `source_text`.
-
-Khi phân tích lỗi ASR, đặc biệt chú ý:
-
-- Các chữ Hán đồng âm hoặc gần âm trong tên nhân vật.
-- Tên riêng bị nhận dạng thành danh từ thông thường.
-- Danh xưng, đạo hiệu hoặc tôn hiệu bị nhận dạng thành tên người.
-- Tên môn phái, pháp bảo, công pháp hoặc chiêu thức bị tách sai.
-- Thuật ngữ tu luyện bị nhận dạng thành từ ngữ giao tiếp thông thường.
-- Các cảnh giới hoặc cấp bậc có cách đọc gần nhau.
-- Câu thoại bị ngắt sai khiến tên riêng, danh xưng hoặc thuật ngữ bị chia thành nhiều segment.
-
-Không tự động thay thế một từ chỉ vì từ đó ít phổ biến hơn thuật ngữ thường gặp trong phim tiên hiệp.
 
 Nếu chưa đủ bằng chứng, ghi rõ nghi vấn, không bắt buộc bước dịch dùng một cách thay thế chưa xác minh.
 
@@ -331,17 +215,7 @@ Không tự sửa nguồn transcript.
 
 Không coi cách viết ASR được lặp lại là bằng chứng tuyệt đối về tính chính xác.
 
-Không sử dụng kiến thức phổ biến về thần thoại, tiên hiệp hoặc thiết lập của tác phẩm khác để khẳng định thông tin chưa xuất hiện trong nguồn.
-
-Không mặc định danh xưng thể hiện chính xác cảnh giới, chủng tộc hoặc sức mạnh thực tế của nhân vật.
-
-Không mặc định lời kể, lời đồn, lời tiên tri, lời tự nhận hoặc lời buộc tội của nhân vật là sự thật đã được xác nhận.
-
-Không xác nhận hai nhân vật là cùng một người chỉ vì có dấu hiệu liên quan đến luân hồi, chuyển thế hoặc hóa thân khi chưa đủ bằng chứng.
-
-Phân biệt thông tin đã được xác nhận trong toàn bộ câu chuyện với thông tin mà từng nhân vật biết tại thời điểm hội thoại.
-
-Nếu không có hình ảnh hoặc âm thanh để kiểm chứng giới tính, tuổi tác, ngoại hình, thân phận hoặc chữ Hán nghi lỗi ASR, không khẳng định đã xác minh bằng nguồn nghe nhìn.
+Nếu không có hình ảnh hoặc âm thanh để kiểm chứng giới tính, tuổi tác hoặc chữ Hán nghi lỗi ASR, không khẳng định đã xác minh bằng nguồn nghe nhìn.
 
 ---
 
@@ -390,6 +264,4 @@ Yêu cầu:
 - Không viết giải thích ngoài JSON.
 - Escape ký tự đúng chuẩn JSON.
 
-**ƯU TIÊN CUỐI CÙNG:** Story phải ngắn gọn ở phần cốt truyện, đầy đủ ở phần nhân vật, tên riêng, địa danh, danh xưng, hệ thống tu luyện, thuật ngữ và xưng hô; đặc biệt phải chỉ rõ những segment chưa đủ căn cứ hoặc nghi lỗi để Step 3 kiểm tra ngữ cảnh khi dịch thật.
-
-Ưu tiên tính chính xác, nhất quán, đúng thân phận, đúng bối phận và đúng thiết lập riêng của bộ phim hơn việc áp dụng máy móc các quy ước phổ biến của thể loại thần thoại, tiên hiệp.
+**ƯU TIÊN CUỐI CÙNG:** Story phải ngắn gọn ở phần cốt truyện, đầy đủ ở phần nhân vật, tên riêng, địa danh và xưng hô; đặc biệt phải chỉ rõ những segment chưa đủ căn cứ hoặc nghi lỗi để Step 3 kiểm tra ngữ cảnh khi dịch thật.

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -40,6 +41,8 @@ from ..common.models import StepId
 from ..ui.components import Card, FilePicker, ProviderPanel
 from ..steps.step5_alignment.ui import AudioSyncStepPage
 from ..steps.step6_render.ui import BuildAudioStepPage
+from ..steps.step7_export.subtitle_position_picker import SubtitlePositionPicker
+from ..steps.step7_export.subtitle_style import subtitle_anchor, subtitle_region
 from ..steps.step1_separation.ui import ExtractStepPage
 from ..steps.step2_transcription.ui.page import SpeechToTextProviderPanel, SpeechToTextStepPage
 from ..ui.translation_components import TranslationProviderSelector
@@ -288,18 +291,24 @@ class RenderSettings(QWidget):
         super().__init__()
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        card = Card("Thành phần video", "Thiết lập chung áp dụng cho mọi output trong batch.")
-        form = QFormLayout()
+        position_card = Card("Vị trí phụ đề trên video")
+        self.position_picker = SubtitlePositionPicker()
+        position_card.content_layout.addWidget(self.position_picker)
+        root.addWidget(position_card)
+
+        output_card = Card("Thành phần video", "Thiết lập chung áp dụng cho mọi video đầu ra trong batch.")
         voice_volume_control, self.voice_volume = self._volume_control(
             round(float(default_value(StepId.RENDER, "voice_volume")) * 100)
         )
-        self.original_voice = QCheckBox("Trộn voice gốc nếu Step 1 có tách Voice")
+        self.original_voice = QCheckBox("Trộn voice gốc")
         self.original_voice.setChecked(bool(default_value(StepId.RENDER, "include_original_voice")))
         original_voice_volume_control, self.original_voice_volume = self._volume_control(
             round(float(default_value(StepId.RENDER, "original_voice_volume")) * 100)
         )
-        self.background = QCheckBox("Trộn background nếu Step 1 có tách Background")
+        self.background = QCheckBox("Trộn background")
         self.background.setChecked(bool(default_value(StepId.RENDER, "include_background")))
+        for control in (self.original_voice, self.background):
+            control.setToolTip("Áp dụng khi Step 1 có tách track âm thanh tương ứng.")
         background_volume_control, self.background_volume = self._volume_control(
             round(float(default_value(StepId.RENDER, "background_volume")) * 100)
         )
@@ -309,21 +318,28 @@ class RenderSettings(QWidget):
         self.burn_subtitle.setChecked(bool(default_value(StepId.RENDER, "burn_subtitle")))
         self.subtitle.toggled.connect(self.burn_subtitle.setEnabled)
         self.burn_subtitle.setEnabled(False)
-        form.addRow("Âm lượng voice mới", voice_volume_control)
-        form.addRow("Voice gốc", self.original_voice)
-        form.addRow("Âm lượng voice gốc", original_voice_volume_control)
-        form.addRow("Background", self.background)
-        form.addRow("Âm lượng background", background_volume_control)
-        form.addRow("Subtitle", self.subtitle)
-        form.addRow("Phụ đề trong hình", self.burn_subtitle)
-        card.content_layout.addLayout(form)
-        root.addWidget(card)
+        audio_grid = QGridLayout()
+        voice_label = QLabel("Âm lượng voice mới")
+        voice_label.setBuddy(self.voice_volume)
+        for column, (label, control) in enumerate((
+            (voice_label, voice_volume_control),
+            (self.original_voice, original_voice_volume_control),
+            (self.background, background_volume_control),
+        )):
+            audio_grid.addWidget(label, 0, column)
+            audio_grid.addWidget(control, 1, column)
+            audio_grid.setColumnStretch(column, 1)
+        output_card.content_layout.addLayout(audio_grid)
+        export_options = QHBoxLayout()
+        export_options.addWidget(self.subtitle)
+        export_options.addWidget(self.burn_subtitle)
+        export_options.addStretch()
+        output_card.content_layout.addLayout(export_options)
 
         subtitle_card = Card(
             "Kiểu phụ đề Step 7",
-            "Áp dụng khi burn vào video; SRT chỉ lưu chữ và thời gian. Font cần được cài trên máy render.",
+            "Kiểu chữ áp dụng khi burn phụ đề vào video. Font cần được cài trên máy render.",
         )
-        subtitle_form = QFormLayout()
         self.subtitle_font = QLineEdit(str(default_value(StepId.RENDER, "subtitle_font")))
         self.subtitle_auto_size = QCheckBox("Tự động theo độ phân giải (52 px tại 1080p)")
         self.subtitle_auto_size.setChecked(bool(default_value(StepId.RENDER, "subtitle_auto_size")))
@@ -358,21 +374,30 @@ class RenderSettings(QWidget):
         self.subtitle_max_lines = QSpinBox()
         self.subtitle_max_lines.setRange(1, 3)
         self.subtitle_max_lines.setValue(int(default_value(StepId.RENDER, "subtitle_max_lines")))
-        for label, control in (
-            ("Font", self.subtitle_font), ("Cỡ tự động", self.subtitle_auto_size),
-            ("Cỡ chữ cố định", self.subtitle_font_size),
-            ("Màu chữ", self.subtitle_text_color),
-            ("Màu viền", self.subtitle_outline_color),
-            ("Độ dày viền", self.subtitle_outline_size),
-            ("Màu bóng", self.subtitle_shadow_color),
-            ("Độ lệch bóng", self.subtitle_shadow_size),
-            ("Vị trí", self.subtitle_position),
-            ("Khoảng cách mép", self.subtitle_margin),
-            ("Số dòng tối đa", self.subtitle_max_lines),
-        ):
-            subtitle_form.addRow(label, control)
-        subtitle_card.content_layout.addLayout(subtitle_form)
+        self.position_picker.custom.toggled.connect(self.subtitle_position.setDisabled)
+        self.position_picker.custom.toggled.connect(self.subtitle_margin.setDisabled)
+
+        subtitle_grid = QGridLayout()
+        rows = (
+            (("Font", self.subtitle_font), ("Cỡ chữ cố định", self.subtitle_font_size),
+             ("", self.subtitle_auto_size)),
+            (("Màu chữ", self.subtitle_text_color), ("Màu viền", self.subtitle_outline_color),
+             ("Độ dày viền", self.subtitle_outline_size)),
+            (("Số dòng tối đa", self.subtitle_max_lines), ("Màu bóng", self.subtitle_shadow_color),
+             ("Độ lệch bóng", self.subtitle_shadow_size)),
+            (("Vị trí đặt sẵn", self.subtitle_position), ("Khoảng cách mép", self.subtitle_margin)),
+        )
+        for row, fields in enumerate(rows):
+            for column, (title, control) in enumerate(fields):
+                if title:
+                    label = QLabel(title)
+                    label.setBuddy(control)
+                    subtitle_grid.addWidget(label, row * 2, column)
+                subtitle_grid.addWidget(control, row * 2 + 1, column)
+                subtitle_grid.setColumnStretch(column, 1)
+        subtitle_card.content_layout.addLayout(subtitle_grid)
         root.addWidget(subtitle_card)
+        root.addWidget(output_card)
 
     @staticmethod
     def _volume_control(value: int) -> tuple[QWidget, QSlider]:
@@ -391,6 +416,8 @@ class RenderSettings(QWidget):
         return container, control
 
     def values(self) -> dict[str, Any]:
+        region = self.position_picker.selected_region()
+        anchor = self.position_picker.legacy_anchor()
         return {
             "provider": default_value(StepId.RENDER, "provider"),
             "include_video": default_value(StepId.RENDER, "include_video"),
@@ -412,6 +439,8 @@ class RenderSettings(QWidget):
             "subtitle_shadow_size": self.subtitle_shadow_size.value(),
             "subtitle_position": self.subtitle_position.currentData(),
             "subtitle_margin": self.subtitle_margin.value(),
+            "subtitle_region_normalized": list(region) if region is not None else None,
+            "subtitle_anchor_normalized": list(anchor) if anchor is not None else None,
             "subtitle_max_lines": self.subtitle_max_lines.value(),
         }
 
@@ -436,6 +465,10 @@ class RenderSettings(QWidget):
         self.subtitle_position.setCurrentIndex(max(0, position_index))
         self.subtitle_margin.setValue(int(values["subtitle_margin"]))
         self.subtitle_max_lines.setValue(int(values["subtitle_max_lines"]))
+        self.position_picker.load_region(
+            subtitle_region(values["subtitle_region_normalized"]),
+            subtitle_anchor(values["subtitle_anchor_normalized"]),
+        )
 
 
 class ProjectSettingsDialog(QDialog):
@@ -671,11 +704,13 @@ class ProjectSettingsDialog(QDialog):
         if item.column() == 0:
             self._refresh_video_groups()
 
-    def _update_ocr_preview(self) -> None:
+    def _update_video_previews(self) -> None:
+        selected = self._selected_videos()
+        path = selected[0] if selected else ""
         panel = self.step_panels.get(StepId.STT)
         if isinstance(panel, SpeechToTextProviderPanel):
-            selected = self._selected_videos()
-            panel.set_preview_video(selected[0] if selected else "")
+            panel.set_preview_video(path)
+        self.render.position_picker.set_video(path)
 
     def _refresh_video_groups(self, *_args: object) -> None:
         if not hasattr(self, "video_table"):
@@ -697,7 +732,7 @@ class ProjectSettingsDialog(QDialog):
                     group.setText("—")
         finally:
             self.video_table.blockSignals(signals_were_blocked)
-        self._update_ocr_preview()
+        self._update_video_previews()
 
     def _move_video(self, offset: int) -> None:
         row = self.video_table.currentRow()

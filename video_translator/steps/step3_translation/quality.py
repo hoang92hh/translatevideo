@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
 from ...common.models import Segment
@@ -14,6 +14,27 @@ MANUAL_ISSUE_LABELS = {
     "similar_translation_with_neighbor": "Giống câu liền kề ≥70%",
     "contained_translation_with_neighbor": "Câu liền kề chứa nhau",
 }
+
+
+@dataclass(frozen=True)
+class ReviewVideo:
+    id: str
+    name: str
+    issue_counts: dict[str, int]
+
+
+def manual_issue_ids(assessed: list[dict[str, object]]) -> dict[str, set[int]]:
+    duplicates = {"similar_translation_with_neighbor", "contained_translation_with_neighbor"}
+    ids: dict[str, set[int]] = {"all": set(), "duplicates": set(), "chinese": set()}
+    for item in assessed:
+        segment_id = int(item["id"])
+        issues = set(item["issues"])
+        ids["all"].add(segment_id)
+        if issues & duplicates:
+            ids["duplicates"].add(segment_id)
+        if "source_language_leftovers" in issues:
+            ids["chinese"].add(segment_id)
+    return ids
 
 
 def _translation_words(text: str) -> list[str]:

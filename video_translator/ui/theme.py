@@ -52,6 +52,22 @@ QDialog#projectSettingsDialog QTableWidget::indicator:checked,
 QDialog#syncRepairDialog QTableWidget::indicator:checked {
     image: url("__CHECKBOX_CHECK_ICON__");
 }
+QCheckBox#scriptEditorSelectAll { background: transparent; }
+QCheckBox#scriptEditorSelectAll::indicator,
+QCheckBox#scriptEditorOnlyErrors::indicator,
+QTableView#scriptEditorTable::indicator {
+    width: 16px; height: 16px; border: 2px solid white; border-radius: 2px;
+}
+QCheckBox#scriptEditorSelectAll::indicator:checked,
+QCheckBox#scriptEditorOnlyErrors::indicator:checked,
+QTableView#scriptEditorTable::indicator:checked {
+    image: url("__CHECKBOX_CHECK_ICON__");
+}
+QCheckBox#scriptEditorSelectAll::indicator:indeterminate {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 transparent, stop:0.37 transparent, stop:0.38 white,
+        stop:0.62 white, stop:0.63 transparent, stop:1 transparent);
+}
 QProgressBar {
     background: #0b1220; border: 1px solid #2a3850; border-radius: 6px;
     min-height: 14px; text-align: center; color: #e8edf6;

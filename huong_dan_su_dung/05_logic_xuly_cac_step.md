@@ -43,6 +43,8 @@ Ngoài nhận dạng audio, Step 2 có một nút nhập file `.txt` hoặc `.sr
 
 ## Step 3 — Dịch văn bản
 
+Mở **Xem và chỉnh sửa kịch bản** ở Step 3 để xem bảng segment của video hiện tại và danh sách mọi video trong project. Checkbox **Chỉ hiện video có lỗi** mặc định tắt. Khi bật, danh sách chỉ hiện video khớp bộ lọc bên phải. Bật hoặc tắt checkbox sẽ nạp video đầu tiên trong danh sách nếu có, sau khi kiểm tra các dòng đã đánh dấu hoặc chưa lưu. Bấm vào ô **Speaker**, **Start**, **End**, **Source** hoặc **Bản dịch** để sửa trực tiếp. ID của segment là cố định. Dòng vừa sửa được tự động đánh dấu. Bỏ tích hoặc đổi bộ lọc vẫn giữ nội dung đã sửa. Khi chọn video khác, màn hình nhắc lưu các thay đổi hoặc xem lại các dòng còn đánh dấu. Lưu thành công sẽ bỏ các dấu tích, trở về đầu bảng và dùng output đã chỉnh sửa làm input Step 4.
+
 Để chỉnh output bằng bảng tính, chọn một candidate ở Step 3 và xuất CSV. Sửa các cột `ID, Start, End, Speaker, Translation, Source`; cột `STT` không dùng khi nhập. Hàng thêm mới có thể để trống `ID` để ứng dụng cấp ID duy nhất và để trống `Source` nếu chỉ cần sinh voice. Nhập lại CSV sẽ tạo `translated_segments.json` trong một candidate mới, giữ candidate nguồn. Output mới được chọn làm input Step 4; chạy lại Step 4 → 7 để tạo voice và video. Với hàng mới chỉ có từ Step 3, sửa voice ở Step 5 không yêu cầu ID phải có trong transcript Step 2.
 
 - **Đầu vào:** các segment của transcript Step 2, cặp ngôn ngữ, provider/model, prompt và kích thước batch.
@@ -82,6 +84,7 @@ Ngoài nhận dạng audio, Step 2 có một nút nhập file `.txt` hoặc `.sr
 ## Step 7 — Render video cuối
 
 - **Đầu vào:** video gốc, `voice_track.wav`, tùy chọn voice gốc/background/phụ đề và `video_timing_plan` từ Step 5.
+- **Vị trí phụ đề:** trong thiết lập Step 7, tua video đầu tiên được chọn trong Project & Input rồi kéo chuột khoanh vùng hiển thị phụ đề. Có thể chỉnh X, Y, chiều rộng và chiều cao theo phần trăm khung hình. Khi burn phụ đề, chữ căn giữa theo cạnh dưới của vùng, xuống dòng theo chiều rộng và giới hạn số dòng theo chiều cao. Khi tắt **Dùng khung đã khoanh**, Step 7 dùng vị trí đặt sẵn và khoảng cách mép.
 - **Xử lý:** trộn voice mới với các nguồn âm thanh tùy chọn. Nếu có chỉnh thời gian hình, FFmpeg cắt thành các khoảng, làm chậm hoặc đóng băng theo plan rồi nối lại. Nếu bật burn subtitle, phụ đề được vẽ trực tiếp lên khung hình; nếu chỉ tạo SRT, file phụ đề được lưu riêng. Xuất MP4 và ghi manifest.
 - **Model/engine:** **không có AI model**; FFmpeg mã hóa video **H.264 `libx264`, preset `medium`, CRF 20**, âm thanh **AAC 192 kb/s**.
 - **Đầu ra:** MP4 cùng tên gốc với video input (ví dụ `01.mov` → `01.mp4`), tùy chọn `translated.srt` và manifest Step 7.

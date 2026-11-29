@@ -2,28 +2,23 @@ import json
 import csv
 import shutil
 from pathlib import Path
+from threading import Event
 
-from PySide6.QtCore import QUrl, Signal
+from PySide6.QtCore import QThreadPool, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
+from video_translator.batch_project import BatchProject, BatchProjectService
 from video_translator.errors import UserFacingError
-from video_translator.common.models import StepId, StepResult, StepStatus, Segment
-from video_translator.config.gemini import GEMINI_PROVIDER_NAME
-from video_translator.config.deepseek import DEEPSEEK_PROVIDER_NAME
-from video_translator.config.opencode_go import OPENCODE_GO_PROVIDER_NAME
-from video_translator.config.web_translation import CHATGPT_WEB_PROVIDER_NAME
-from video_translator.steps.step3_translation.quality import assess_manual_segments
+from video_translator.common.models import StepId, StepResult, StepStatus, TranslationCandidate
+from video_translator.state import ProjectState
 from video_translator.steps.step3_translation.csv_exchange import export_segments
 from video_translator.ui.specs import StepSpec
-from video_translator.ui.translation_editor_dialog import TranslationEditorDialog
+from video_translator.ui.translation_editor_dialog import TranslationEditorDialog, TranslationReviewScan
 from video_translator.ui.steps.base import StepPage
 
 
 class TranslationStepPage(StepPage):
-    review_video_requested = Signal(str)
-    review_list_refresh_requested = Signal()
-
     SPEC = StepSpec(
         StepId.TRANSLATE,
         "03",
@@ -33,6 +28,7 @@ class TranslationStepPage(StepPage):
 
     def __init__(self, state) -> None:
         self._chain_running = False
+        self._review_project: BatchProject | None = None
         super().__init__(state)
 
     def _build_header(self) -> QHBoxLayout:
@@ -72,8 +68,6 @@ class TranslationStepPage(StepPage):
             )
         if hasattr(self, "editor_button"):
             self.editor_button.setDisabled(busy)
-        if hasattr(self, "manual_check_button"):
-            self.manual_check_button.setDisabled(busy)
         if hasattr(self, "export_csv_button"):
             self.export_csv_button.setDisabled(busy)
             self.import_csv_button.setDisabled(busy)
@@ -110,10 +104,8 @@ class TranslationStepPage(StepPage):
         layout.addWidget(self.translation_info)
 
         actions = QHBoxLayout()
-        self.editor_button = QPushButton("Xem/chỉnh sửa bản dịch")
+        self.editor_button = QPushButton("Xem và chỉnh sửa kịch bản")
         self.editor_button.clicked.connect(self._open_translation_editor)
-        self.manual_check_button = QPushButton("Kiểm tra / sửa bản dịch")
-        self.manual_check_button.clicked.connect(lambda: self._open_translation_editor(manual_check=True))
         self.export_csv_button = QPushButton("Xuất CSV")
         self.export_csv_button.clicked.connect(self._export_csv)
         self.import_csv_button = QPushButton("Nhập CSV thành output mới")
@@ -132,48 +124,24 @@ class TranslationStepPage(StepPage):
         delete_button = QPushButton("Xóa bản dịch")
         delete_button.clicked.connect(self._delete_translation)
         actions.addWidget(self.editor_button)
-        actions.addWidget(self.manual_check_button)
         actions.addWidget(use_button)
         actions.addWidget(open_file)
         actions.addWidget(open_folder)
         actions.addWidget(delete_button)
         actions.addStretch()
         layout.addLayout(actions)
-        review_actions = QHBoxLayout()
-        self.review_video_button = QPushButton("Kiểm tra step 3")
-        self.review_video_button.clicked.connect(lambda: self._request_review_video())
-        self.review_video_count = QLabel()
-        self.review_video_count.setObjectName("muted")
-        self.review_video_combo = QComboBox()
-        self.review_video_combo.setMinimumWidth(320)
-        self.review_video_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        review_actions.addWidget(self.review_video_button)
-        review_actions.addWidget(self.review_video_count)
-        review_actions.addWidget(self.review_video_combo, 1)
-        layout.addLayout(review_actions)
-        self.set_review_videos([])
         return container
 
-    def set_review_videos(self, videos: list[tuple[str, str]]) -> None:
-        if not hasattr(self, "review_video_combo"):
-            return
-        self.review_video_count.setText(f"{len(videos)} video cần kiểm tra")
-        previous_id = self.review_video_combo.currentData()
-        self.review_video_combo.clear()
-        if not videos:
-            self.review_video_combo.addItem("Không có video cần kiểm tra", "")
-        else:
-            for video_id, label in videos:
-                self.review_video_combo.addItem(label, video_id)
-            previous_index = self.review_video_combo.findData(previous_id)
-            if previous_index >= 0:
-                self.review_video_combo.setCurrentIndex(previous_index)
-        self.review_video_button.setEnabled(bool(videos))
+    def set_review_project(self, project: BatchProject) -> None:
+        self._review_project = project
+        self._update_editor_button()
 
-    def _request_review_video(self) -> None:
-        video_id = str(self.review_video_combo.currentData() or "")
-        if video_id:
-            self.review_video_requested.emit(video_id)
+    def _update_editor_button(self) -> None:
+        candidate = self._current_translation()
+        self.editor_button.setEnabled(
+            not getattr(self, "_processing", False)
+            and (self._review_project is not None or (candidate is not None and Path(candidate.path).is_file()))
+        )
 
     def _show_result(self, result: StepResult) -> None:
         self._show_result_without_segments(result)
@@ -188,17 +156,17 @@ class TranslationStepPage(StepPage):
                 else ""
             )
             self.translation_combo.addItem(f"{candidate.label}{suffix}", candidate.id)
-        self.translation_combo.setCurrentIndex(0 if self.translation_combo.count() else -1)
+        selected = self.translation_combo.findData(self.state.selected_translation_candidate_id) if prefer_selected else -1
+        self.translation_combo.setCurrentIndex(selected if selected >= 0 else (0 if self.translation_combo.count() else -1))
         self.translation_combo.blockSignals(False)
         self._translation_changed()
 
     def _translation_changed(self, *_: object) -> None:
         candidate = self._current_translation()
+        self._update_editor_button()
         if not candidate:
             self.show_candidate_result(None)
             self.translation_info.setText("Chưa có bản dịch")
-            self.editor_button.setEnabled(False)
-            self.manual_check_button.setEnabled(False)
             self.export_csv_button.setEnabled(False)
             self.import_csv_button.setEnabled(False)
             return
@@ -223,23 +191,9 @@ class TranslationStepPage(StepPage):
             if value
         )
         self.translation_info.setText(f"{details}\n{candidate.path}")
-        self.editor_button.setEnabled(
-            output_exists and not getattr(self, "_processing", False)
-        )
-        supported = candidate.metadata.get("provider") in {GEMINI_PROVIDER_NAME, DEEPSEEK_PROVIDER_NAME, OPENCODE_GO_PROVIDER_NAME, CHATGPT_WEB_PROVIDER_NAME}
-        self.manual_check_button.setVisible(supported)
-        self.manual_check_button.setEnabled(
-            supported and output_exists and not getattr(self, "_processing", False)
-        )
-        self.export_csv_button.setEnabled(output_exists and not getattr(self, "_processing", False))
-        self.import_csv_button.setEnabled(output_exists and not getattr(self, "_processing", False))
-        count = 0
-        if supported and output_exists:
-            rows, _ = TranslationEditorDialog._read_segments(candidate.path)
-            count = len(assess_manual_segments(
-                [Segment(**row) for row in rows], self.state.target_language,
-            ))
-        self.manual_check_button.setText(f"Kiểm tra / sửa bản dịch ({count})")
+        buttons_enabled = output_exists and not getattr(self, "_processing", False)
+        self.export_csv_button.setEnabled(buttons_enabled)
+        self.import_csv_button.setEnabled(buttons_enabled)
 
     def _current_translation(self):
         return self.state.translation_candidate(str(self.translation_combo.currentData() or ""))
@@ -313,34 +267,60 @@ class TranslationStepPage(StepPage):
         if candidate:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(candidate.path).parent)))
 
-    def _open_translation_editor(self, _checked=False, *, manual_check=False) -> None:
+    def _open_translation_editor(self, _checked: bool = False) -> None:
+        if getattr(self, "_processing", False):
+            return
         candidate = self._current_translation()
-        if not candidate or not Path(candidate.path).is_file():
+        available = candidate is not None and Path(candidate.path).is_file()
+        batch = self._review_project
+        if not available and batch is None:
             QMessageBox.information(
-                self,
-                "Không thể mở bản dịch",
-                "File của output đang chọn không còn tồn tại.",
+                self, "Không thể mở kịch bản", "File của output đang chọn không còn tồn tại.",
             )
             return
-        # Editing a displayed output also makes it the active Step 4 input.
-        # Batch review can restore the candidate list before its selection.
-        if candidate.id != self.state.selected_translation_candidate_id:
-            if not self.state.select_translation_candidate(candidate.id):
-                QMessageBox.warning(self, "Không thể chỉnh sửa", "Không thể chọn bản dịch này làm input Step 4.")
-                return
-        editable = True
-        dialog = TranslationEditorDialog(candidate, editable, self,
-                                         manual_check=manual_check,
-                                         target_language=self.state.target_language)
-        dialog.save_requested.connect(
-            lambda candidate_id, updates, target=dialog: self._save_translation_changes(
-                candidate_id,
-                updates,
-                target,
-            )
+        project = self.state.project
+        dialog = TranslationEditorDialog(
+            candidate, available, self,
+            target_language=self.state.target_language,
+            current_video_id=project.video_id if project else "",
+            current_video_name=Path(self.state.input_video).name,
+            video_choices=[(video.id, video.name) for video in batch.ordered_videos()] if batch else None,
+            review_loading=batch is not None,
         )
-        dialog.exec()
-        self.review_list_refresh_requested.emit()
+        dialog.save_requested.connect(
+            lambda candidate_id, updates: self._save_translation_changes(candidate_id, updates, dialog)
+        )
+        cancelled = Event()
+        if batch is not None:
+            dialog.video_requested.connect(lambda video_id: self._load_review_video(batch, video_id, dialog))
+            scan = TranslationReviewScan(batch, cancelled)
+            scan.signals.ready.connect(dialog.set_review_videos, Qt.ConnectionType.QueuedConnection)
+            QThreadPool.globalInstance().start(scan)
+        try:
+            dialog.exec()
+        finally:
+            cancelled.set()
+            dialog.deleteLater()
+
+    def _load_review_video(self, batch: BatchProject, video_id: str, dialog: TranslationEditorDialog) -> None:
+        try:
+            video = batch.video(video_id)
+            if video is None:
+                raise ValueError("Video không còn thuộc project.")
+            project = BatchProjectService.read_video(batch, video_id)
+            data = None
+            if project is not None and project.selected_translation_candidate_id:
+                data = next(
+                    (item for item in project.translation_candidates
+                     if item.get("id") == project.selected_translation_candidate_id),
+                    None,
+                )
+            candidate = TranslationCandidate(**data) if data is not None else None
+            error = dialog.load_video(candidate, video_id, video.name)
+            if error:
+                raise ValueError(error)
+        except (AttributeError, OSError, TypeError, ValueError, KeyError) as exc:
+            QMessageBox.warning(dialog, "Không thể mở kịch bản", str(exc))
 
     def _save_translation_changes(
         self,
@@ -349,29 +329,34 @@ class TranslationStepPage(StepPage):
         dialog: TranslationEditorDialog,
     ) -> None:
         try:
-            self.state.save_translation_candidate_edits(candidate_id, updates)
+            state = self.state
+            active_video_id = state.project.video_id if state.project else ""
+            if dialog.current_video_id != active_video_id:
+                batch = self._review_project
+                project = BatchProjectService.read_video(batch, dialog.current_video_id) if batch is not None else None
+                if project is None:
+                    raise ValueError("Không tìm thấy video đang chỉnh sửa trong project.")
+                state = ProjectState()
+                state.bind_project(project, restore_candidates=False)
+            state.save_translation_candidate_edits(candidate_id, updates)
         except UserFacingError as exc:
             message = exc.error_message
             details = f"\n\n{message.suggestion}" if message.suggestion else ""
-            QMessageBox.warning(self, message.title, f"{message.message}{details}")
+            QMessageBox.warning(dialog, message.title, f"{message.message}{details}")
             return
         except OSError as exc:
             QMessageBox.critical(
-                self,
+                dialog,
                 "Không thể lưu bản dịch",
                 f"Không thể ghi translated_segments.json.\n\n{exc}",
             )
             return
         except Exception as exc:
-            QMessageBox.critical(self, "Không thể lưu bản dịch", str(exc))
+            QMessageBox.critical(dialog, "Không thể lưu bản dịch", str(exc))
             return
         dialog.save_succeeded()
-        self._refresh_translations(prefer_selected=True)
-        QMessageBox.information(
-            self,
-            "Đã lưu thay đổi",
-            "Bản dịch đã được cập nhật. Step 4 đã sẵn sàng để chạy lại.",
-        )
+        if state is self.state:
+            self._refresh_translations(prefer_selected=True)
 
     def _delete_translation(self) -> None:
         candidate = self._current_translation()

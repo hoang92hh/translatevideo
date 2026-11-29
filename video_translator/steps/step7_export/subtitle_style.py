@@ -57,6 +57,29 @@ def subtitle_ass_values(settings: dict[str, Any], width: int, height: int) -> di
     return values
 
 
+def subtitle_anchor(value: object) -> tuple[float, float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    x, y = value
+    if all(type(coordinate) in (int, float) and 0 <= coordinate <= 1 for coordinate in (x, y)):
+        return float(x), float(y)
+    return None
+
+
+def subtitle_region(value: object) -> tuple[float, float, float, float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    origin = subtitle_anchor(value[:2])
+    size = subtitle_anchor(value[2:])
+    if origin is None or size is None:
+        return None
+    x, y = origin
+    width, height = size
+    if width > 0 and height > 0 and x + width <= 1 + 1e-9 and y + height <= 1 + 1e-9:
+        return x, y, width, height
+    return None
+
+
 def _ass_timestamp(seconds: float) -> str:
     centiseconds = max(0, round(seconds * 100))
     hours, remainder = divmod(centiseconds, 360_000)
@@ -89,10 +112,42 @@ def write_styled_ass(
         "[V4+ Styles]", f"Format: {style_fields}", f"Style: {style}", "",
         "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
     ]
+    region = subtitle_region(settings.get("subtitle_region_normalized"))
+    anchor = subtitle_anchor(settings.get("subtitle_anchor_normalized"))
+    position_tag = ""
+    if region is not None:
+        x, y, region_width, region_height = region
+        left, top = min(width - 1, round(x * width)), min(height - 1, round(y * height))
+        right = max(left + 1, round((x + region_width) * width))
+        bottom = max(top + 1, round((y + region_height) * height))
+        box_width, box_height = right - left, bottom - top
+        # Leave room for the outline and shadow. Reduce both for very small boxes.
+        outline = min(int(values["Outline"]), min(box_width, box_height) // 8)
+        shadow = min(int(values["Shadow"]), min(box_width, box_height) // 8)
+        padding = outline + shadow
+        usable_width = max(1, box_width - 2 * padding)
+        usable_height = max(1, box_height - 2 * padding)
+        # Reserve space for ascenders and descenders and fit at least one line.
+        font_size = max(1, min(int(values["FontSize"]), int(usable_height / 1.3), usable_width))
+        max_lines = max(1, min(int(settings["subtitle_max_lines"]), int(usable_height / (font_size * 1.3))))
+        max_units = max(1, int(usable_width / (font_size * 0.8)))
+        position_tag = (
+            rf"{{\an2\pos({(left + right) / 2:g},{bottom - padding})"
+            rf"\clip({left},{top},{right},{bottom})\fs{font_size}\bord{outline}\shad{shadow}}}"
+        )
+        cues = [
+            wrapped
+            for start, end, text in cues
+            for wrapped in _split_wrapped_cue(start, end, text, max_units, max_lines)
+        ]
+    elif anchor is not None:
+        x = round(anchor[0] * width)
+        y = round(anchor[1] * height)
+        position_tag = rf"{{\an2\pos({x},{y})}}"
     for start, end, text in cues:
         escaped = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
         lines.append(
-            f"Dialogue: 0,{_ass_timestamp(start)},{_ass_timestamp(end)},Default,,0,0,0,,{escaped}"
+            f"Dialogue: 0,{_ass_timestamp(start)},{_ass_timestamp(end)},Default,,0,0,0,,{position_tag}{escaped}"
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
 
@@ -135,6 +190,12 @@ def split_readable_cue(
     start: float, end: float, text: str, *, width: int, font_size: int, max_lines: int,
 ) -> list[tuple[float, float, str]]:
     max_units = max(8, int(width * 0.88 / max(1, font_size) / 0.56))
+    return _split_wrapped_cue(start, end, text, max_units, max_lines)
+
+
+def _split_wrapped_cue(
+    start: float, end: float, text: str, max_units: int, max_lines: int,
+) -> list[tuple[float, float, str]]:
     lines = _wrap_lines(text, max_units)
     groups = [lines[index:index + max_lines] for index in range(0, len(lines), max_lines)]
     if not groups:

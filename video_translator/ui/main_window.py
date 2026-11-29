@@ -25,15 +25,15 @@ from ..config.deepseek import DEEPSEEK_MODEL, DEEPSEEK_PROVIDER_NAME
 from ..config.opencode_go import OPENCODE_GO_MODEL, OPENCODE_GO_PROVIDER_NAME
 from ..config.batch_prompts import load_batch_prompt
 from ..batch_project import BatchProject, BatchProjectService
-from ..common.models import STEP_ORDER, StepId, StepStatus, Segment, SyncCandidate
+from ..common.models import STEP_ORDER, StepId, StepStatus, SyncCandidate
 from ..pipeline import MockPipeline
 from ..pipeline.step_batch_runner import StepBatchRunner
 from ..pipeline.txt_repair_batch_runner import TxtRepairBatchRunner
 from ..pipeline.batch_model_preloader import BatchModelPreloader
 from ..steps.step2_transcription.batch_session import release_batch_session, release_batch_worker
+from ..steps.step3_translation.quality import assess_manual_segments
 from ..steps.step4_tts.service import release_tts_session
 from ..pipeline.story_worker import VideoAnalysisWorker
-from ..steps.step3_translation.quality import assess_manual_segments
 from ..config.step_defaults import default_value
 from ..pipeline.worker import (
     AudioSyncAiRewriteWorker,
@@ -52,7 +52,6 @@ from .settings_dialog import ProviderSettingsDialog
 from .steps import STEP_PAGE_TYPES
 from .steps.base import StepPage
 from .voice_library_dialog import VoiceLibraryDialog
-from .translation_editor_dialog import TranslationEditorDialog
 
 
 class MainWindow(QMainWindow):
@@ -85,7 +84,6 @@ class MainWindow(QMainWindow):
         self.pages: dict[StepId, StepPage] = {}
         self._loading_project = False
         self._dirty_steps: set[StepId] = set()
-        self._pending_step3_review_video_id = ""
         self.stack = QStackedWidget()
         self.project_manager = ProjectManagerPage()
         self.project_manager.project_opened.connect(self._open_project)
@@ -178,9 +176,6 @@ class MainWindow(QMainWindow):
             if hasattr(page, "repair_video_requested"):
                 page.repair_video_requested.connect(self._switch_step5_repair_video)
                 page.repair_list_refresh_requested.connect(self._refresh_step5_repair_videos)
-            if hasattr(page, "review_video_requested"):
-                page.review_video_requested.connect(self._open_step3_review_video)
-                page.review_list_refresh_requested.connect(self._refresh_step3_review_videos)
             self.pages[page.spec.step] = page
             self.tabs.addTab(page, f"{page.spec.number}  {page.spec.title}")
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -206,6 +201,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Project trống", "Project không có video nào được chọn.")
             return
         self.batch_project = project
+        self.pages[StepId.TRANSLATE].set_review_project(project)
         self._refresh_step5_repair_videos()
         self.batch_settings = dict(project.batch_settings)
         self.project_manager.add_recent(project.manifest_path)
@@ -260,11 +256,6 @@ class MainWindow(QMainWindow):
                 if self.tabs.currentWidget() is page:
                     page.refresh()
                     self._dirty_steps.discard(step)
-                    if step == StepId.TRANSLATE:
-                        self._refresh_step3_review_videos()
-                        if self._pending_step3_review_video_id == video_id:
-                            self._pending_step3_review_video_id = ""
-                            self._show_step3_review_dialog()
 
             QTimer.singleShot(25, refresh_current_page)
         self._refresh_header()
@@ -276,64 +267,7 @@ class MainWindow(QMainWindow):
         if page.spec.step in self._dirty_steps:
             page.refresh()
             self._dirty_steps.discard(page.spec.step)
-        if page.spec.step == StepId.TRANSLATE:
-            self._refresh_step3_review_videos()
         self._refresh_header()
-
-    def _refresh_step3_review_videos(self) -> None:
-        page = self.pages.get(StepId.TRANSLATE)
-        if page is None:
-            return
-        videos: list[tuple[str, str]] = []
-        if self.batch_project:
-            for video in self.batch_project.ordered_videos():
-                try:
-                    saved = BatchProjectService.read_video(self.batch_project, video.id)
-                    if saved is None or not saved.selected_translation_candidate_id:
-                        continue
-                    candidate = next(
-                        (item for item in saved.translation_candidates
-                         if item.get("id") == saved.selected_translation_candidate_id), None,
-                    )
-                    if not candidate:
-                        continue
-                    rows, error = TranslationEditorDialog._read_segments(str(candidate.get("path", "")))
-                    if error:
-                        continue
-                    issues = assess_manual_segments(
-                        [Segment(**row) for row in rows], self.batch_project.target_language,
-                    )
-                    if issues:
-                        videos.append((video.id, f"{video.name} · {len(issues)} segment cần kiểm tra"))
-                except (OSError, ValueError, TypeError, KeyError):
-                    continue
-        page.set_review_videos(videos)
-
-    def _open_step3_review_video(self, video_id: str) -> None:
-        index = self.video_selector.findData(video_id)
-        if index < 0:
-            QMessageBox.information(self, "Không tìm thấy video", "Video đã chọn không còn trong project.")
-            self._refresh_step3_review_videos()
-            return
-        if self.state.project and self.state.project.video_id == video_id:
-            self.pages[StepId.TRANSLATE].refresh()
-            self._show_step3_review_dialog()
-            return
-        self._pending_step3_review_video_id = video_id
-        if self.video_selector.currentIndex() == index:
-            self._open_batch_video(video_id)
-        else:
-            self.video_selector.setCurrentIndex(index)
-
-    def _show_step3_review_dialog(self) -> None:
-        page = self.pages[StepId.TRANSLATE]
-        index = page.translation_combo.findData(self.state.selected_translation_candidate_id)
-        if index < 0:
-            QMessageBox.warning(self, "Không có bản dịch", "Không tìm thấy output Step 3 đang được chọn cho video này.")
-            self._refresh_step3_review_videos()
-            return
-        page.translation_combo.setCurrentIndex(index)
-        page._open_translation_editor(manual_check=True)
 
     def _toggle_step5_tts_model(self) -> None:
         page = self.pages[StepId.SYNC]

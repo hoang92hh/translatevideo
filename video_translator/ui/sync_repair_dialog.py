@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterator
 from difflib import SequenceMatcher
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QElapsedTimer, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDoubleSpinBox,
@@ -65,30 +67,37 @@ class SyncRepairDialog(QDialog):
     TIMING_COLUMN = 10
     NOTE_COLUMN = 11
     RESOLVED_ROLE = Qt.ItemDataRole.UserRole.value + 1
-    CONTEXT_ROLE = Qt.ItemDataRole.UserRole.value + 2
 
     def __init__(
         self,
-        candidate_id: str,
-        payload: dict[str, Any],
         parent=None,
         *,
-        show_all: bool = False,
         target_language: str = "",
-        videos: list[tuple[str, str]] | None = None,
+        videos: list[tuple[str, str]],
         video_id: str = "",
     ) -> None:
         super().__init__(parent)
         self.setObjectName("syncRepairDialog")
-        self.candidate_id = candidate_id
+        self.candidate_id = ""
         self._busy = False
-        self.show_all = show_all
+        self._loading_rows = True
+        self._error_scan_loading = True
+        self._pending_error_filter = False
+        self._video_id = video_id
+        self._videos = videos
+        self._error_video_ids: set[str] = set()
         self.target_language = target_language
         self._default_visible_indexes: set[int] = set()
         self._row_by_segment_id: dict[int, int] = {}
         self._row_cache: dict[int, dict[str, object]] = {}
         self._model_available = False
-        self.setWindowTitle("Xử lý segment quá thời lượng")
+        self._model_loading = False
+        self._pending_rows: Iterator[None] | None = None
+        self._row_load_timer = QTimer(self)
+        self._row_load_timer.setSingleShot(True)
+        self._row_load_timer.timeout.connect(self._load_next_rows)
+        self.finished.connect(self._stop_row_loading)
+        self.setWindowTitle("Xem và chỉnh sửa Step 5")
         screen = QGuiApplication.screenAt(self.mapToGlobal(self.rect().center()))
         screen = screen or QGuiApplication.primaryScreen()
         if screen is not None:
@@ -101,22 +110,22 @@ class SyncRepairDialog(QDialog):
             self.resize(1280, 720)
 
         layout = QVBoxLayout(self)
-        if videos is not None and not show_all:
-            selectors = QHBoxLayout()
-            selectors.addWidget(QLabel("Video"))
-            self.video_combo = QComboBox()
-            for name, item_id in videos:
-                self.video_combo.addItem(name, item_id)
-            self.video_combo.setCurrentIndex(self.video_combo.findData(video_id))
-            self.video_combo.currentIndexChanged.connect(self._video_changed)
-            selectors.addWidget(self.video_combo, 1)
-            selectors.addWidget(QLabel("Lỗi"))
-            self.error_combo = QComboBox()
-            self.error_combo.currentIndexChanged.connect(self._error_changed)
-            selectors.addWidget(self.error_combo, 1)
-            layout.addLayout(selectors)
+        selectors = QHBoxLayout()
+        selectors.addWidget(QLabel("Video"))
+        self.video_combo = QComboBox()
+        self.video_combo.setMaximumWidth(820)
+        self.only_error_videos = QCheckBox("Chỉ hiện video có lỗi")
+        self.only_error_videos.setObjectName("syncRepairOnlyErrors")
+        self.video_combo.setPlaceholderText("Không có video phù hợp")
+        self._populate_video_combo(videos)
+        self.video_combo.currentIndexChanged.connect(self._video_changed)
+        self.only_error_videos.toggled.connect(self._toggle_error_videos)
+        selectors.addWidget(self.video_combo, 1)
+        selectors.addWidget(self.only_error_videos)
+        selectors.addStretch()
+        layout.addLayout(selectors)
         description = QLabel(
-            "Popup hiển thị segment từng lỗi cùng segment liền trước/sau. Checkbox dùng cho cả AI và tạo voice. "
+            "Checkbox của từng segment dùng cho cả AI và tạo voice. "
             "Bạn có thể đổi Start, End, Speaker và sửa cột “Nội dung hiện tại”; nút tạo voice chỉ xử lý các row đã chọn."
         )
         description.setWordWrap(True)
@@ -210,80 +219,103 @@ class SyncRepairDialog(QDialog):
         actions.addStretch()
         actions.addWidget(close_button)
         layout.addLayout(actions)
-        self.load_payload(payload)
+        self.set_error_scan_loading(True)
 
     def _video_changed(self, _index: int) -> None:
-        if not self._busy:
-            self.video_changed.emit(str(self.video_combo.currentData() or ""))
+        selected = str(self.video_combo.currentData() or "")
+        if not selected or selected == self._video_id:
+            return
+        with QSignalBlocker(self.video_combo):
+            self.video_combo.setCurrentIndex(self.video_combo.findData(self._video_id))
+        self._request_video_change(selected)
 
-    def _error_changed(self, _index: int) -> None:
-        if hasattr(self, "error_combo"):
-            self.load_payload(self._payload)
+    def _request_video_change(self, video_id: str) -> bool:
+        if self._busy or self._model_loading or self._loading_rows:
+            return False
+        if any(self._awaiting_voice(row) for row in range(self.table.rowCount())):
+            QMessageBox.information(
+                self,
+                "Còn segment chờ tạo voice",
+                "Hãy tạo lại voice và đồng bộ thành công cho tất cả segment đang chờ trước khi chuyển video.",
+            )
+            return False
+        self.video_changed.emit(video_id)
+        return self._video_id == video_id
+
+    def _toggle_error_videos(self, _checked: bool) -> None:
+        self._apply_video_filter()
 
     def set_candidate(self, candidate_id: str, payload: dict[str, Any], video_id: str) -> None:
-        candidate_changed = candidate_id != self.candidate_id
+        candidate_changed = candidate_id != self.candidate_id or video_id != self._video_id
         self.candidate_id = candidate_id
+        self._video_id = video_id
         self._row_cache.clear()
         self.table.setRowCount(0)
-        if hasattr(self, "video_combo"):
-            self.video_combo.blockSignals(True)
+        with QSignalBlocker(self.video_combo):
             self.video_combo.setCurrentIndex(self.video_combo.findData(video_id))
-            self.video_combo.blockSignals(False)
         self.search_input.clear()
         if candidate_changed:
             self.filter_combo.blockSignals(True)
             self.filter_combo.setCurrentIndex(self.filter_combo.findData("all"))
             self.filter_combo.blockSignals(False)
-        if hasattr(self, "error_combo"):
-            self.error_combo.blockSignals(True)
-            self.error_combo.clear()
-            self.error_combo.blockSignals(False)
         self.load_payload(payload)
 
-    def set_videos(self, videos: list[tuple[str, str]]) -> None:
-        if not hasattr(self, "video_combo"):
+    def set_error_scan_loading(self, loading: bool) -> None:
+        self._error_scan_loading = loading
+        self.only_error_videos.setText(
+            "Đang kiểm tra lỗi…" if loading else "Chỉ hiện video có lỗi"
+        )
+        self._refresh_controls()
+
+    def set_error_videos(self, error_video_ids: set[str]) -> None:
+        self._error_video_ids = error_video_ids
+        self.set_error_scan_loading(False)
+        self._pending_error_filter = self.only_error_videos.isChecked()
+        self._apply_pending_error_filter()
+
+    def _apply_pending_error_filter(self) -> None:
+        if self.isVisible() and self._pending_error_filter and not (
+            self._error_scan_loading or self._loading_rows or self._busy or self._model_loading
+        ):
+            self._pending_error_filter = False
+            self._apply_video_filter()
+
+    def _apply_video_filter(self) -> None:
+        if not self.only_error_videos.isChecked():
+            self._populate_video_combo(self._videos)
             return
-        previous = self.video_combo.currentData()
-        previous_index = self.video_combo.currentIndex()
-        following_ids = [
-            self.video_combo.itemData(index)
-            for index in range(previous_index + 1, self.video_combo.count())
-        ]
-        self.video_combo.blockSignals(True)
-        self.video_combo.clear()
-        for name, video_id in videos:
-            self.video_combo.addItem(name, video_id)
-        index = self.video_combo.findData(previous)
-        if index < 0:
-            indexes_by_id = {video_id: index for index, (_, video_id) in enumerate(videos)}
-            index = next(
-                (indexes_by_id[video_id] for video_id in following_ids if video_id in indexes_by_id),
-                0 if videos else -1,
-            )
-        self.video_combo.setCurrentIndex(index)
-        selected = self.video_combo.currentData()
-        self.video_combo.blockSignals(False)
-        if selected != previous:
-            if selected:
-                self._video_changed(self.video_combo.currentIndex())
-            else:
-                self.set_candidate("", {"segments": []}, "")
+        videos = self._videos
+        error_video_ids = self._error_video_ids
+        choices = [(name, video_id) for name, video_id in videos if video_id in error_video_ids]
+        if choices and self._video_id not in error_video_ids:
+            if not self._request_video_change(choices[0][1]):
+                with QSignalBlocker(self.only_error_videos):
+                    self.only_error_videos.setChecked(False)
+                choices = videos
+        self._populate_video_combo(choices)
+
+    def _populate_video_combo(self, videos: list[tuple[str, str]]) -> None:
+        with QSignalBlocker(self.video_combo):
+            self.video_combo.clear()
+            for name, video_id in videos:
+                self.video_combo.addItem(name, video_id)
+            self.video_combo.setCurrentIndex(self.video_combo.findData(self._video_id))
 
     def set_model_state(self, loaded: bool, loading: bool, enabled: bool) -> None:
+        was_loading = self._model_loading
         self._model_available = enabled
+        self._model_loading = loading
         self.model_button.setText(
             "Đang nạp model Step 4…" if loading else
             "Đóng model Step 4" if loaded else "Nạp model Step 4"
         )
-        self.model_button.setEnabled(enabled and not loading and not self._busy)
-        if hasattr(self, "video_combo"):
-            self.video_combo.setEnabled(not loading and not self._busy)
+        self._refresh_controls()
+        if was_loading and not loading and self._pending_error_filter:
+            QTimer.singleShot(0, self, self._apply_pending_error_filter)
 
     @staticmethod
-    def _status_text(item: dict[str, Any], is_context: bool = False) -> str:
+    def _status_text(item: dict[str, Any]) -> str:
         status = str(item.get("repair_status", ""))
-        if is_context and status not in {"awaiting_voice", "too_long", "error"}:
-            return "Lân cận"
         return {
             "pending": "Chưa chỉnh sửa",
             "awaiting_voice": "Chờ tạo voice",
@@ -294,12 +326,12 @@ class SyncRepairDialog(QDialog):
 
     def load_payload(self, payload: dict[str, Any], *, processed_ids: set[int] | None = None) -> None:
         self._payload = payload
+        self._stop_row_loading()
         self._row_cache.update(self._capture_row_state())
         for segment_id in processed_ids or ():
             self._row_cache.pop(segment_id, None)
-        preserved = self._row_cache
-        self.table.blockSignals(True)
-        self.table.setUpdatesEnabled(False)
+        self._loading_rows = True
+        self._refresh_controls()
         raw = payload.get("segments", [])
         all_segments = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
         speaker_choices = {
@@ -313,65 +345,66 @@ class SyncRepairDialog(QDialog):
             if isinstance(profiles, dict):
                 speaker_choices.update(str(key) for key in profiles if str(key).strip())
         ordered_speakers = sorted(speaker_choices)
-        error_indexes = {
-            index for index, item in enumerate(all_segments) if item.get("status") != "ready"
-        }
-        if hasattr(self, "error_combo"):
-            chosen = self.error_combo.currentData()
-            self.error_combo.blockSignals(True)
-            self.error_combo.clear()
-            self.error_combo.addItem("All — toàn bộ lỗi", None)
-            for index in sorted(error_indexes):
-                item = all_segments[index]
-                detail = str(item.get("error", "")).replace("\n", " ").strip()
-                label = f"#{int(item.get('id', index + 1)):04d} · {self._status_text(item)}"
-                if detail:
-                    label += f" · {detail[:80]}"
-                self.error_combo.addItem(
-                    label, index
-                )
-            selected = self.error_combo.findData(chosen)
-            self.error_combo.setCurrentIndex(max(0, selected))
-            self.error_combo.blockSignals(False)
-            if self.error_combo.currentData() is not None:
-                error_indexes = {int(self.error_combo.currentData())}
-        visible_indexes = set(error_indexes)
-        visible_indexes.update(
-            index for index, item in enumerate(all_segments)
-            if item.get("repair_status") == "awaiting_voice"
-            or preserved.get(int(item.get("id", index + 1)), {}).get("awaiting_voice")
-        )
-        for index in error_indexes:
-            if index > 0:
-                visible_indexes.add(index - 1)
-            if index + 1 < len(all_segments):
-                visible_indexes.add(index + 1)
-        displayed = (
-            list(enumerate(all_segments))
-            if self.show_all
-            else [(index, all_segments[index]) for index in sorted(visible_indexes)]
-        )
-        self.table.setRowCount(len(displayed))
-        self._default_visible_indexes = set(range(len(displayed)))
+        with QSignalBlocker(self.table):
+            self.table.setRowCount(0)
+            self.table.setRowCount(len(all_segments))
+        self._default_visible_indexes = set(range(len(all_segments)))
         self._row_by_segment_id = {}
-        for row, (index, item) in enumerate(displayed):
+        self._pending_rows = self._populate_rows(all_segments, ordered_speakers)
+        self._row_load_timer.start(1)
+
+    def _stop_row_loading(self) -> None:
+        self._row_load_timer.stop()
+        self._pending_rows = None
+
+    def _load_next_rows(self) -> None:
+        rows = self._pending_rows
+        if rows is None:
+            return
+        timer = QElapsedTimer()
+        timer.start()
+        load_error = ""
+        self.table.setUpdatesEnabled(False)
+        try:
+            with QSignalBlocker(self.table):
+                for _ in rows:
+                    if timer.hasExpired(8):
+                        self._update_summary()
+                        self._row_load_timer.start(1)
+                        return
+        except (ValueError, TypeError, OverflowError) as exc:
+            with QSignalBlocker(self.table):
+                self.table.setRowCount(0)
+            self._row_by_segment_id.clear()
+            self._default_visible_indexes.clear()
+            load_error = f"Không thể nạp segment: {exc}"
+        finally:
+            self.table.setUpdatesEnabled(True)
+        self._pending_rows = None
+        self._loading_rows = False
+        self._refresh_controls()
+        if load_error:
+            self.summary.setText(load_error)
+        elif self.search_input.text().strip() or self.filter_combo.currentData() != "all":
+            self._apply_search()
+        self._apply_pending_error_filter()
+
+    def _populate_rows(
+        self, all_segments: list[dict[str, Any]], ordered_speakers: list[str]
+    ) -> Iterator[None]:
+        preserved = self._row_cache
+        for row, item in enumerate(all_segments):
             segment_id = int(item.get("id", row + 1))
             self._row_by_segment_id[segment_id] = row
             is_resolved = item.get("status") == "ready"
-            is_context = (
-                not self.show_all
-                and index in visible_indexes
-                and index not in error_indexes
-            )
             selector = QTableWidgetItem()
             selector.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
             selector.setCheckState(Qt.CheckState.Unchecked)
             selector.setData(Qt.ItemDataRole.UserRole, segment_id)
             selector.setData(self.RESOLVED_ROLE, is_resolved)
-            selector.setData(self.CONTEXT_ROLE, is_context)
             self.table.setItem(row, self.SELECT_COLUMN, selector)
             values = (
-                (self.STATUS_COLUMN, self._status_text(item, is_context)),
+                (self.STATUS_COLUMN, self._status_text(item)),
                 (self.SEQ_COLUMN, str(item.get("seq", 1 if item.get("status") != "ready" or item.get("corrected_in_step_5") else 0))),
                 (self.ID_COLUMN, f"#{segment_id:04d}"),
                 (self.SOURCE_COLUMN, str(item.get("source_text", ""))),
@@ -429,10 +462,7 @@ class SyncRepairDialog(QDialog):
                 start.blockSignals(False)
                 end.blockSignals(False)
             self.table.setRowHeight(row, 76)
-        self.table.blockSignals(False)
-        self.table.setUpdatesEnabled(True)
-        self._apply_search()
-        self._refresh_actions()
+            yield
 
     def refresh_payload(self, payload: dict[str, Any], processed_ids: set[int]) -> None:
         """Patch repaired rows in place; rebuild only when row identity is unavailable."""
@@ -463,10 +493,9 @@ class SyncRepairDialog(QDialog):
                     continue
                 item = by_id[segment_id]
                 is_resolved = item.get("status") == "ready"
-                is_context = bool(selector.data(self.CONTEXT_ROLE))
                 selector.setData(self.RESOLVED_ROLE, is_resolved)
                 values = {
-                    self.STATUS_COLUMN: self._status_text(item, is_context),
+                    self.STATUS_COLUMN: self._status_text(item),
                     self.SEQ_COLUMN: str(item.get(
                         "seq",
                         1 if item.get("status") != "ready" or item.get("corrected_in_step_5") else 0,
@@ -515,9 +544,11 @@ class SyncRepairDialog(QDialog):
         self._refresh_actions()
 
     def _refresh_actions(self) -> None:
-        has_selectable_rows = self.table.rowCount() > 0
-        self.select_all_button.setEnabled(has_selectable_rows and not self._busy)
-        self.clear_all_button.setEnabled(has_selectable_rows and not self._busy)
+        can_select = self.table.rowCount() > 0 and not self._busy and not self._loading_rows
+        self.select_all_button.setEnabled(can_select)
+        self.clear_all_button.setEnabled(can_select)
+        self.ai_button.setEnabled(can_select)
+        self.process_button.setEnabled(can_select)
         self._update_summary()
 
     def _time_input(self, value: float, row: int) -> QDoubleSpinBox:
@@ -561,6 +592,8 @@ class SyncRepairDialog(QDialog):
         return result
 
     def _apply_search(self) -> None:
+        if self._loading_rows:
+            return
         query = self.search_input.text().strip().casefold()
         mode = self.filter_combo.currentData()
         texts = [
@@ -826,28 +859,37 @@ class SyncRepairDialog(QDialog):
 
     def set_busy(self, busy: bool, message: str = "") -> None:
         self._busy = busy
-        self.table.setEnabled(not busy)
-        has_selectable_rows = self.table.rowCount() > 0
-        self.select_all_button.setEnabled(not busy and has_selectable_rows)
-        self.clear_all_button.setEnabled(not busy and has_selectable_rows)
-        self.search_input.setEnabled(not busy)
-        self.search_button.setEnabled(not busy)
-        self.filter_combo.setEnabled(not busy)
-        self.ai_button.setEnabled(not busy)
-        self.process_button.setEnabled(not busy)
-        if hasattr(self, "video_combo"):
-            self.video_combo.setEnabled(not busy)
-            self.error_combo.setEnabled(not busy)
-        self.model_button.setEnabled(not busy and self._model_available)
+        self._refresh_controls()
         if message:
             self.summary.setText(message)
-        else:
-            self._update_summary()
+        if not busy and self._pending_error_filter:
+            QTimer.singleShot(0, self, self._apply_pending_error_filter)
+
+    def _refresh_controls(self) -> None:
+        can_edit = not self._busy and not self._loading_rows
+        can_switch = can_edit and not self._model_loading
+        self.table.setEnabled(can_edit)
+        self.search_input.setEnabled(can_edit)
+        self.search_button.setEnabled(can_edit)
+        self.filter_combo.setEnabled(can_edit)
+        self.video_combo.setEnabled(can_switch)
+        self.only_error_videos.setEnabled(can_switch and not self._error_scan_loading)
+        self.model_button.setEnabled(can_switch and self._model_available)
+        self._refresh_actions()
 
     def _update_summary(self) -> None:
         total = self.table.rowCount()
-        if not total and hasattr(self, "video_combo") and self.video_combo.count() == 0:
-            self.summary.setText("Không còn video lỗi.")
+        if self._loading_rows:
+            loaded = len(self._row_by_segment_id)
+            text = f"Đang nạp segment… {loaded}/{total}" if total else "Đang nạp segment…"
+            self.summary.setText(text)
+            return
+        if not self._video_id:
+            message = "Không còn video lỗi." if self.only_error_videos.isChecked() else "Chưa có video."
+            self.summary.setText(message)
+            return
+        if not self.candidate_id:
+            self.summary.setText("Video này chưa có output Step 5 có thể mở.")
             return
         visible = sum(1 for row in range(total) if not self.table.isRowHidden(row))
         selected = len(self.selected_ids())
@@ -873,14 +915,3 @@ class SyncRepairDialog(QDialog):
             event.ignore()
             return
         super().closeEvent(event)
-
-
-class SyncAllSegmentsDialog(SyncRepairDialog):
-    """Editor for all segments of the current Step 5 output."""
-
-    def __init__(self, candidate_id: str, payload: dict[str, Any], parent=None, *, target_language: str = "") -> None:
-        super().__init__(
-            candidate_id, payload, parent, show_all=True,
-            target_language=target_language,
-        )
-        self.setWindowTitle("Sửa voice/speaker segment khác")

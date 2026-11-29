@@ -3,7 +3,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
@@ -19,7 +19,7 @@ from video_translator.common.models import StepId, StepResult
 from video_translator.config.step_defaults import default_value
 from video_translator.steps.step4_tts.service import release_tts_session
 from video_translator.steps.step4_tts.providers import provider_id
-from video_translator.ui.sync_repair_dialog import SyncAllSegmentsDialog, SyncRepairDialog
+from video_translator.ui.sync_repair_dialog import SyncRepairDialog
 from video_translator.ui.specs import FieldSpec, ProviderSpec, StepSpec
 from video_translator.ui.steps.base import StepPage
 
@@ -31,6 +31,7 @@ class AudioSyncStepPage(StepPage):
     tts_model_toggle_requested = Signal()
     repair_video_requested = Signal(str)
     repair_list_refresh_requested = Signal()
+    repair_dialog_closed = Signal()
 
     SPEC = StepSpec(
         StepId.SYNC,
@@ -89,7 +90,6 @@ class AudioSyncStepPage(StepPage):
         self._tts_model_loaded = False
         self._tts_model_loading = False
         self._repair_videos: list[tuple[str, str]] = []
-        self._repair_candidate_ids: dict[str, str] = {}
         super().__init__(state)
 
     def build_result_extra(self) -> QWidget:
@@ -119,16 +119,9 @@ class AudioSyncStepPage(StepPage):
         self.error_info.setObjectName("muted")
         self.error_info.setWordWrap(True)
         layout.addWidget(self.error_info)
-        self.repair_button = QPushButton("Mở danh sách xử lý segment")
-        self.repair_button.clicked.connect(lambda: self._open_repair_dialog(show_all=False))
-        layout.addWidget(self.repair_button)
-        self.edit_segments_button = QPushButton("Sửa voice/speaker segment khác")
-        self.edit_segments_button.clicked.connect(
-            lambda: self._open_repair_dialog(show_all=True)
-        )
-        layout.addWidget(self.edit_segments_button)
-
         actions = QHBoxLayout()
+        self.repair_button = QPushButton("Xem và chỉnh sửa Step 5")
+        self.repair_button.clicked.connect(self._open_repair_dialog)
         use_button = QPushButton("Dùng làm input Step 6")
         use_button.clicked.connect(self._select_for_step_six)
         open_manifest = QPushButton("Mở manifest")
@@ -137,7 +130,7 @@ class AudioSyncStepPage(StepPage):
         open_folder.clicked.connect(self._open_folder)
         delete_button = QPushButton("Xóa output")
         delete_button.clicked.connect(self._delete_output)
-        for button in (use_button, open_manifest, open_folder, delete_button):
+        for button in (self.repair_button, use_button, open_manifest, open_folder, delete_button):
             actions.addWidget(button)
         actions.addStretch()
         layout.addLayout(actions)
@@ -148,15 +141,15 @@ class AudioSyncStepPage(StepPage):
 
     def refresh_special(self) -> None:
         if hasattr(self, "sync_combo") and not self._repairing:
-            self._refresh_candidates()
+            self._refresh_candidates(prefer_current=self._repair_dialog is not None)
 
     def set_busy(self, busy: bool) -> None:
         super().set_busy(busy)
         if not busy and hasattr(self, "sync_combo"):
             self._refresh_candidates(prefer_current=True)
 
-    def _refresh_candidates(self, prefer_current: bool = False) -> None:
-        previous_id = self.sync_combo.currentData() if prefer_current else None
+    def _refresh_candidates(self, prefer_current: bool = False, *, candidate_id: str = "") -> None:
+        preferred_id = candidate_id or (self.sync_combo.currentData() if prefer_current else None)
         self.sync_combo.blockSignals(True)
         self.sync_combo.clear()
         for candidate in self.newest_candidates(self.state.sync_candidates.values()):
@@ -164,8 +157,10 @@ class AudioSyncStepPage(StepPage):
             if candidate.error_count:
                 suffix += f"  [Cần sửa: {candidate.error_count}]"
             self.sync_combo.addItem(f"{candidate.label}{suffix}", candidate.id)
-        previous_index = self.sync_combo.findData(previous_id) if previous_id else -1
-        self.sync_combo.setCurrentIndex(previous_index if previous_index >= 0 else (0 if self.sync_combo.count() else -1))
+        preferred_index = self.sync_combo.findData(preferred_id) if preferred_id else -1
+        self.sync_combo.setCurrentIndex(
+            preferred_index if preferred_index >= 0 else (0 if self.sync_combo.count() else -1)
+        )
         self.sync_combo.blockSignals(False)
         self._candidate_changed()
 
@@ -199,7 +194,9 @@ class AudioSyncStepPage(StepPage):
             return
         try:
             payload = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            if not isinstance(payload, dict):
+                raise ValueError("Dữ liệu manifest không hợp lệ.")
+        except (OSError, ValueError, TypeError) as exc:
             self._candidate_payload = {}
             self._loaded_manifest_signature = None
             self.sync_info.setText(f"Không thể đọc manifest: {exc}")
@@ -237,56 +234,30 @@ class AudioSyncStepPage(StepPage):
                 f"{len(errors)} segment đang lỗi. "
                 "Mở popup để AI chỉnh sửa theo checkbox hoặc sửa nội dung thủ công."
             )
-            self.repair_button.setEnabled(not self._repairing)
         else:
             self.error_info.setText("Không có segment đang lỗi.")
-            self.repair_button.setEnabled(False)
-        self.edit_segments_button.setEnabled(bool(valid) and not self._repairing)
+        self.repair_button.setEnabled(self.state.project is not None and not self._repairing)
 
     def _segments(self) -> list[dict[str, object]]:
         raw = self._candidate_payload.get("segments", [])
         return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
 
-    def _open_repair_dialog(self, show_all: bool = False) -> None:
-        if not show_all:
-            self.repair_list_refresh_requested.emit()
-            if not self._current_video_has_repair():
-                return
-        candidate = self._current_candidate()
-        if not candidate and show_all:
-            QMessageBox.information(
-                self,
-                "Không có output",
-                "Chưa có candidate Step 5 để xử lý.",
-            )
-            return
-        if candidate and (not Path(candidate.path).is_file() or not self._candidate_payload):
-            self._loaded_manifest_signature = None
-            self._candidate_changed()
-        if show_all and (not candidate or not Path(candidate.path).is_file() or not self._candidate_payload):
-            QMessageBox.warning(
-                self,
-                "Không thể mở danh sách",
-                "Manifest Step 5 không tồn tại hoặc chưa thể đọc. Hãy làm mới output rồi thử lại.",
-            )
-            return
+    def _open_repair_dialog(self) -> None:
         if self._repair_dialog and self._repair_dialog.isVisible():
             self._repair_dialog.raise_()
             self._repair_dialog.activateWindow()
             return
-        if show_all:
-            dialog = SyncAllSegmentsDialog(
-                candidate.id, dict(self._candidate_payload), self,
-                target_language=self.state.target_language,
-            )
-        else:
-            dialog = SyncRepairDialog(
-                candidate.id if candidate else "",
-                dict(self._candidate_payload) if candidate else {"segments": []},
-                self, target_language=self.state.target_language,
-                videos=self._repair_videos,
-                video_id=self.state.project.video_id if self.state.project else "",
-            )
+        project = self.state.project
+        if project is None or self._repairing:
+            return
+        video_id = project.video_id or project.id
+        self.repair_list_refresh_requested.emit()
+        dialog = SyncRepairDialog(
+            self,
+            target_language=self.state.target_language,
+            videos=self._repair_videos,
+            video_id=video_id,
+        )
         dialog.ai_requested.connect(lambda texts: self.ai_rewrite_requested.emit(dialog.candidate_id, texts))
         dialog.process_requested.connect(lambda texts: self.batch_repair_requested.emit(dialog.candidate_id, texts))
         dialog.draft_changed.connect(
@@ -294,50 +265,42 @@ class AudioSyncStepPage(StepPage):
         )
         dialog.model_toggle_requested.connect(self.tts_model_toggle_requested.emit)
         dialog.video_changed.connect(self.repair_video_requested.emit)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         dialog.destroyed.connect(
             lambda *_args, target=dialog: self._clear_repair_dialog(target)
         )
         self._repair_dialog = dialog
-        self._update_tts_model_button()
         dialog.show()
+        QTimer.singleShot(0, dialog, lambda: self.show_repair_video(video_id))
 
-    def set_repair_videos(
-        self, videos: list[tuple[str, str]], candidate_ids: dict[str, str] | None = None,
-    ) -> None:
+    def begin_repair_video_scan(self, videos: list[tuple[str, str]]) -> None:
         self._repair_videos = videos
-        self._repair_candidate_ids = candidate_ids or {}
-        if self._repair_dialog and self._repair_dialog.isVisible() and not self._repair_dialog.show_all:
-            self._repair_dialog.set_videos(videos)
-        if hasattr(self, "repair_button"):
-            self.repair_button.setEnabled(self._current_video_has_repair() and not self._repairing)
+        if self._repair_dialog and self._repair_dialog.isVisible():
+            self._repair_dialog.set_error_scan_loading(True)
 
-    def _current_video_has_repair(self) -> bool:
-        return bool(self._current_candidate()) and any(
-            item.get("status") != "ready" for item in self._segments()
-        )
+    def finish_repair_video_scan(self, error_video_ids: set[str]) -> None:
+        if self._repair_dialog and self._repair_dialog.isVisible():
+            self._repair_dialog.set_error_videos(error_video_ids)
 
     def show_repair_video(self, video_id: str) -> None:
         dialog = self._repair_dialog
-        if not dialog or not dialog.isVisible() or dialog.show_all:
+        if not dialog or not dialog.isVisible():
             return
-        self._refresh_candidates(prefer_current=False)
-        target_id = self._repair_candidate_ids.get(video_id, "")
-        target_index = self.sync_combo.findData(target_id)
-        if target_index >= 0:
-            self.sync_combo.setCurrentIndex(target_index)
+        self._refresh_candidates(candidate_id=self.state.selected_sync_candidate_id)
         candidate = self._current_candidate()
-        if not candidate:
-            dialog.set_candidate("", {"segments": []}, video_id)
-            self._update_tts_model_button()
-            return
-        dialog.set_candidate(candidate.id, dict(self._candidate_payload), video_id)
+        candidate_id = candidate.id if candidate and self._candidate_payload else ""
+        if dialog.candidate_id and dialog.candidate_id != candidate_id:
+            release_tts_session(dialog.candidate_id)
+        dialog.set_candidate(candidate_id, dict(self._candidate_payload), video_id)
         self._update_tts_model_button()
 
     def _clear_repair_dialog(self, dialog: SyncRepairDialog) -> None:
-        release_tts_session(dialog.candidate_id)
+        if dialog.candidate_id:
+            release_tts_session(dialog.candidate_id)
         if self._repair_dialog is dialog:
             self._repair_dialog = None
+            self.repair_dialog_closed.emit()
 
     def set_tts_model_state(self, loaded: bool, loading: bool = False, message: str = "") -> None:
         self._tts_model_loaded = loaded
@@ -386,12 +349,8 @@ class AudioSyncStepPage(StepPage):
     def set_repair_busy(self, busy: bool, message: str = "") -> None:
         self._repairing = busy
         self._update_tts_model_button()
-        self.repair_button.setEnabled(not busy and self._current_video_has_repair())
-        self.repair_button.setText("Đang xử lý…" if busy else "Mở danh sách xử lý segment")
-        self.edit_segments_button.setEnabled(not busy and bool(self._segments()))
-        self.edit_segments_button.setText(
-            "Đang xử lý…" if busy else "Sửa voice/speaker segment khác"
-        )
+        self.repair_button.setEnabled(not busy and self.state.project is not None)
+        self.repair_button.setText("Đang xử lý…" if busy else "Xem và chỉnh sửa Step 5")
         if self._repair_dialog:
             self._repair_dialog.set_busy(busy, message)
         can_run = not busy and self.state.can_run(StepId.SYNC)
@@ -419,16 +378,10 @@ class AudioSyncStepPage(StepPage):
         if target >= 0:
             self.sync_combo.setCurrentIndex(target)
         if self._repair_dialog and self._repair_dialog.candidate_id == candidate_id:
-            if self._repair_dialog.show_all:
-                self._repair_dialog.refresh_payload(
-                    dict(self._candidate_payload), processed_ids or set(),
-                )
-            else:
-                self._repair_dialog.set_candidate(
-                    candidate_id, dict(self._candidate_payload),
-                    self.state.project.video_id if self.state.project else "",
-                )
-        self.repair_list_refresh_requested.emit()
+            self._repair_dialog.refresh_payload(
+                dict(self._candidate_payload), processed_ids or set(),
+            )
+            self.repair_list_refresh_requested.emit()
 
     def _select_for_step_six(self) -> None:
         candidate = self._current_candidate()

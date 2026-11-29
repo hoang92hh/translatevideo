@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from threading import Event
 from uuid import uuid4
 
-from PySide6.QtCore import QThread, QTimer
+from PySide6.QtCore import QObject, QRunnable, QSignalBlocker, QThread, QThreadPool, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -54,6 +55,65 @@ from .steps.base import StepPage
 from .voice_library_dialog import VoiceLibraryDialog
 
 
+class _SyncReviewScanSignals(QObject):
+    ready = Signal(object, object)
+
+
+class _SyncReviewScan(QRunnable):
+    def __init__(
+        self, batch: BatchProject | None, video_ids: tuple[str, ...],
+        active_video_id: str, active_manifest: str, cancelled: Event,
+    ) -> None:
+        super().__init__()
+        self.batch = batch
+        self.video_ids = video_ids
+        self.active_video_id = active_video_id
+        self.active_manifest = active_manifest
+        self.cancelled = cancelled
+        self.signals = _SyncReviewScanSignals()
+
+    def _manifest_path(self, video_id: str) -> str:
+        if video_id == self.active_video_id:
+            return self.active_manifest
+        if self.batch is None:
+            return ""
+        project = BatchProjectService.read_video(self.batch, video_id)
+        if project is None:
+            return ""
+        candidates = StepPage.newest_candidates(
+            SyncCandidate(**item) for item in project.sync_candidates
+            if isinstance(item, dict) and item.get("id")
+        )
+        if not candidates:
+            return ""
+        candidate = next(
+            (item for item in candidates if item.id == project.selected_sync_candidate_id),
+            candidates[0],
+        )
+        return candidate.path
+
+    def run(self) -> None:
+        error_video_ids: set[str] = set()
+        for video_id in self.video_ids:
+            if self.cancelled.is_set():
+                return
+            try:
+                path = self._manifest_path(video_id)
+                if not path:
+                    continue
+                payload = json.loads(Path(path).read_text(encoding="utf-8"))
+                segments = payload.get("segments", []) if isinstance(payload, dict) else []
+                if isinstance(segments, list) and any(
+                    isinstance(item, dict) and item.get("status") != "ready"
+                    for item in segments
+                ):
+                    error_video_ids.add(video_id)
+            except (AttributeError, OSError, ValueError, TypeError, KeyError):
+                continue
+        if not self.cancelled.is_set():
+            self.signals.ready.emit(self.cancelled, error_video_ids)
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -81,6 +141,7 @@ class MainWindow(QMainWindow):
         self.active_workers: set[QThread] = set()
         self._step5_tts_session_key = f"step5-pinned:{uuid4().hex}"
         self._step5_tts_model_loaded = False
+        self._step5_scan_cancelled: Event | None = None
         self.pages: dict[StepId, StepPage] = {}
         self._loading_project = False
         self._dirty_steps: set[StepId] = set()
@@ -176,6 +237,7 @@ class MainWindow(QMainWindow):
             if hasattr(page, "repair_video_requested"):
                 page.repair_video_requested.connect(self._switch_step5_repair_video)
                 page.repair_list_refresh_requested.connect(self._refresh_step5_repair_videos)
+                page.repair_dialog_closed.connect(self._cancel_step5_repair_scan)
             self.pages[page.spec.step] = page
             self.tabs.addTab(page, f"{page.spec.number}  {page.spec.title}")
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -202,7 +264,6 @@ class MainWindow(QMainWindow):
             return
         self.batch_project = project
         self.pages[StepId.TRANSLATE].set_review_project(project)
-        self._refresh_step5_repair_videos()
         self.batch_settings = dict(project.batch_settings)
         self.project_manager.add_recent(project.manifest_path)
         self._refresh_video_selector(project.ordered_videos()[0].id)
@@ -310,46 +371,52 @@ class MainWindow(QMainWindow):
     def _switch_step5_repair_video(self, video_id: str) -> None:
         if not self.batch_project or not self.batch_project.video(video_id) or self.active_workers:
             return
-        if self.state.project and self.state.project.video_id != video_id:
+        if not self.state.project or self.state.project.video_id != video_id:
             index = self.video_selector.findData(video_id)
             if index < 0:
                 return
-            self.video_selector.setCurrentIndex(index)
-        page = self.pages[StepId.SYNC]
-        QTimer.singleShot(50, lambda: page.show_repair_video(video_id))
+            try:
+                self._open_batch_video(video_id)
+            except (OSError, TypeError, ValueError, KeyError) as exc:
+                QMessageBox.warning(self, "Không thể mở video", str(exc))
+                return
+            with QSignalBlocker(self.video_selector):
+                self.video_selector.setCurrentIndex(index)
+        self.pages[StepId.SYNC].show_repair_video(video_id)
 
     def _refresh_step5_repair_videos(self) -> None:
-        videos: list[tuple[str, str]] = []
-        candidate_ids: dict[str, str] = {}
-        if self.batch_project:
-            for video in self.batch_project.ordered_videos():
-                try:
-                    project = BatchProjectService.read_video(self.batch_project, video.id)
-                    if not project:
-                        continue
-                    candidates = [
-                        SyncCandidate(**item) for item in project.sync_candidates
-                        if isinstance(item, dict) and item.get("id")
-                    ]
-                    ordered = StepPage.newest_candidates(candidates)
-                    if not ordered:
-                        continue
-                    candidate = ordered[0]
-                    if self.state.project and self.state.project.video_id == video.id:
-                        selected = self.pages[StepId.SYNC]._current_candidate()
-                        if selected and any(item.id == selected.id for item in candidates):
-                            candidate = selected
-                    payload = json.loads(Path(candidate.path).read_text(encoding="utf-8"))
-                    segments = payload.get("segments", [])
-                    if isinstance(segments, list) and any(
-                        isinstance(item, dict) and item.get("status") != "ready"
-                        for item in segments
-                    ):
-                        videos.append((video.name, video.id))
-                        candidate_ids[video.id] = candidate.id
-                except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
-                    continue
-        self.pages[StepId.SYNC].set_repair_videos(videos, candidate_ids)
+        page = self.pages[StepId.SYNC]
+        active_project = self.state.project
+        active_video_id = (active_project.video_id or active_project.id) if active_project else ""
+        batch = self.batch_project
+        videos = [(video.name, video.id) for video in batch.ordered_videos()] if batch else []
+        if not batch and active_video_id:
+            videos = [(Path(self.state.input_video).name, active_video_id)]
+        page.begin_repair_video_scan(videos)
+        self._cancel_step5_repair_scan()
+        candidate = self.state.sync_candidate(self.state.selected_sync_candidate_id)
+        if candidate is None:
+            candidates = StepPage.newest_candidates(self.state.sync_candidates.values())
+            candidate = candidates[0] if candidates else None
+        cancelled = Event()
+        self._step5_scan_cancelled = cancelled
+        scan = _SyncReviewScan(
+            batch, tuple(video_id for _, video_id in videos), active_video_id,
+            candidate.path if candidate else "", cancelled,
+        )
+        scan.signals.ready.connect(self._finish_step5_repair_scan, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(scan)
+
+    def _cancel_step5_repair_scan(self) -> None:
+        if self._step5_scan_cancelled is not None:
+            self._step5_scan_cancelled.set()
+            self._step5_scan_cancelled = None
+
+    @Slot(object, object)
+    def _finish_step5_repair_scan(self, cancelled: Event, error_video_ids: set[str]) -> None:
+        if self._step5_scan_cancelled is cancelled:
+            self._step5_scan_cancelled = None
+            self.pages[StepId.SYNC].finish_repair_video_scan(error_video_ids)
 
     def _open_provider_settings(self) -> None:
         dialog = ProviderSettingsDialog(self)
@@ -1709,8 +1776,6 @@ class MainWindow(QMainWindow):
                 page.set_progress(0, "Step còn lỗi cần xử lý trước khi tiếp tục.")
             page.set_busy(False)
             page.refresh()
-            if step == StepId.SYNC:
-                self._refresh_step5_repair_videos()
 
         def failed(payload: object) -> None:
             outcome["failed"] = True
@@ -1871,6 +1936,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Pipeline đang chạy", "Hãy chờ step hiện tại hoàn thành trước khi đóng ứng dụng.")
             event.ignore()
             return
+        self._cancel_step5_repair_scan()
         self.state.save_project()
         if self.batch_project:
             self.batch_project.save()

@@ -55,11 +55,13 @@ QDialog#syncRepairDialog QTableWidget::indicator:checked {
 QCheckBox#scriptEditorSelectAll { background: transparent; }
 QCheckBox#scriptEditorSelectAll::indicator,
 QCheckBox#scriptEditorOnlyErrors::indicator,
+QCheckBox#syncRepairOnlyErrors::indicator,
 QTableView#scriptEditorTable::indicator {
     width: 16px; height: 16px; border: 2px solid white; border-radius: 2px;
 }
 QCheckBox#scriptEditorSelectAll::indicator:checked,
 QCheckBox#scriptEditorOnlyErrors::indicator:checked,
+QCheckBox#syncRepairOnlyErrors::indicator:checked,
 QTableView#scriptEditorTable::indicator:checked {
     image: url("__CHECKBOX_CHECK_ICON__");
 }

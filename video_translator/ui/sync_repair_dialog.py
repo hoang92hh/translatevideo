@@ -48,7 +48,7 @@ class SyncRepairDialog(QDialog):
     ai_requested = Signal(object)
     process_requested = Signal(object)
     borrow_requested = Signal()
-    drafts_changed = Signal(object)
+    draft_changed = Signal(int, object)
     video_changed = Signal(str)
     model_toggle_requested = Signal()
 
@@ -214,15 +214,14 @@ class SyncRepairDialog(QDialog):
 
     def _video_changed(self, _index: int) -> None:
         if not self._busy:
-            self.drafts_changed.emit(self.edited_texts())
             self.video_changed.emit(str(self.video_combo.currentData() or ""))
 
     def _error_changed(self, _index: int) -> None:
         if hasattr(self, "error_combo"):
-            self.drafts_changed.emit(self.edited_texts())
             self.load_payload(self._payload)
 
     def set_candidate(self, candidate_id: str, payload: dict[str, Any], video_id: str) -> None:
+        candidate_changed = candidate_id != self.candidate_id
         self.candidate_id = candidate_id
         self._row_cache.clear()
         self.table.setRowCount(0)
@@ -231,6 +230,10 @@ class SyncRepairDialog(QDialog):
             self.video_combo.setCurrentIndex(self.video_combo.findData(video_id))
             self.video_combo.blockSignals(False)
         self.search_input.clear()
+        if candidate_changed:
+            self.filter_combo.blockSignals(True)
+            self.filter_combo.setCurrentIndex(self.filter_combo.findData("all"))
+            self.filter_combo.blockSignals(False)
         if hasattr(self, "error_combo"):
             self.error_combo.blockSignals(True)
             self.error_combo.clear()
@@ -241,12 +244,23 @@ class SyncRepairDialog(QDialog):
         if not hasattr(self, "video_combo"):
             return
         previous = self.video_combo.currentData()
+        previous_index = self.video_combo.currentIndex()
+        following_ids = [
+            self.video_combo.itemData(index)
+            for index in range(previous_index + 1, self.video_combo.count())
+        ]
         self.video_combo.blockSignals(True)
         self.video_combo.clear()
         for name, video_id in videos:
             self.video_combo.addItem(name, video_id)
         index = self.video_combo.findData(previous)
-        self.video_combo.setCurrentIndex(index if index >= 0 else (0 if videos else -1))
+        if index < 0:
+            indexes_by_id = {video_id: index for index, (_, video_id) in enumerate(videos)}
+            index = next(
+                (indexes_by_id[video_id] for video_id in following_ids if video_id in indexes_by_id),
+                0 if videos else -1,
+            )
+        self.video_combo.setCurrentIndex(index)
         selected = self.video_combo.currentData()
         self.video_combo.blockSignals(False)
         if selected != previous:
@@ -278,9 +292,11 @@ class SyncRepairDialog(QDialog):
             "resolved": "Đã xử lý",
         }.get(status, "Đã xử lý" if item.get("status") == "ready" else "Chưa chỉnh sửa")
 
-    def load_payload(self, payload: dict[str, Any]) -> None:
+    def load_payload(self, payload: dict[str, Any], *, processed_ids: set[int] | None = None) -> None:
         self._payload = payload
         self._row_cache.update(self._capture_row_state())
+        for segment_id in processed_ids or ():
+            self._row_cache.pop(segment_id, None)
         preserved = self._row_cache
         self.table.blockSignals(True)
         self.table.setUpdatesEnabled(False)
@@ -320,6 +336,11 @@ class SyncRepairDialog(QDialog):
             if self.error_combo.currentData() is not None:
                 error_indexes = {int(self.error_combo.currentData())}
         visible_indexes = set(error_indexes)
+        visible_indexes.update(
+            index for index, item in enumerate(all_segments)
+            if item.get("repair_status") == "awaiting_voice"
+            or preserved.get(int(item.get("id", index + 1)), {}).get("awaiting_voice")
+        )
         for index in error_indexes:
             if index > 0:
                 visible_indexes.add(index - 1)
@@ -355,7 +376,7 @@ class SyncRepairDialog(QDialog):
                 (self.ID_COLUMN, f"#{segment_id:04d}"),
                 (self.SOURCE_COLUMN, str(item.get("source_text", ""))),
                 (self.ORIGINAL_COLUMN, str(item.get("original_translated_text", item.get("translated_text", "")))),
-                (self.CURRENT_COLUMN, str(item.get("draft_text") or item.get("translated_text", ""))),
+                (self.CURRENT_COLUMN, str(item.get("draft_text", item.get("translated_text", "")))),
                 (self.TIMING_COLUMN, (
                     f"TTS {float(item.get('prepared_duration', 0)):.2f}s\n"
                     f"Cho phép {float(item.get('allowed_duration', 0)):.2f}s\n"
@@ -372,7 +393,7 @@ class SyncRepairDialog(QDialog):
                 if column == self.CURRENT_COLUMN:
                     cell.setData(Qt.ItemDataRole.UserRole, str(item.get("edit_source", "original")))
                 self.table.setItem(row, column, cell)
-            current_speaker = str(item.get("speaker_id", "")).strip() or "SPEAKER_UNKNOWN"
+            current_speaker = str(item.get("draft_speaker_id", item.get("speaker_id", ""))).strip() or "SPEAKER_UNKNOWN"
             speaker = QComboBox()
             speaker.addItems(ordered_speakers)
             if speaker.findText(current_speaker) < 0:
@@ -380,8 +401,8 @@ class SyncRepairDialog(QDialog):
             speaker.setCurrentText(current_speaker)
             speaker.currentTextChanged.connect(lambda _value, target_row=row: self._speaker_changed(target_row))
             self.table.setCellWidget(row, self.SPEAKER_COLUMN, speaker)
-            start = self._time_input(float(item.get("start", 0.0)), row)
-            end = self._time_input(float(item.get("end", 0.0)), row)
+            start = self._time_input(float(item.get("draft_start", item.get("start", 0.0))), row)
+            end = self._time_input(float(item.get("draft_end", item.get("end", 0.0))), row)
             self.table.setCellWidget(row, self.START_COLUMN, start)
             self.table.setCellWidget(row, self.END_COLUMN, end)
             saved = preserved.get(segment_id)
@@ -392,6 +413,9 @@ class SyncRepairDialog(QDialog):
                 current = self.table.item(row, self.CURRENT_COLUMN)
                 if current:
                     current.setText(str(saved["translated_text"]))
+                    current.setData(Qt.ItemDataRole.UserRole, saved["edit_source"])
+                if saved["awaiting_voice"]:
+                    self.table.item(row, self.STATUS_COLUMN).setText("Chờ tạo voice")
                 saved_speaker = str(saved["speaker_id"])
                 speaker.blockSignals(True)
                 if speaker.findText(saved_speaker) < 0:
@@ -414,7 +438,7 @@ class SyncRepairDialog(QDialog):
         """Patch repaired rows in place; rebuild only when row identity is unavailable."""
         self._payload = payload
         if not processed_ids or not self.table.rowCount():
-            self.load_payload(payload)
+            self.load_payload(payload, processed_ids=processed_ids)
             return
         raw = payload.get("segments", [])
         all_segments = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
@@ -424,7 +448,7 @@ class SyncRepairDialog(QDialog):
             if str(item.get("id", "")).lstrip("-").isdigit()
         }
         if processed_ids - set(by_id):
-            self.load_payload(payload)
+            self.load_payload(payload, processed_ids=processed_ids)
             return
 
         self.table.blockSignals(True)
@@ -452,7 +476,7 @@ class SyncRepairDialog(QDialog):
                         "original_translated_text",
                         item.get("translated_text", ""),
                     )),
-                    self.CURRENT_COLUMN: str(item.get("draft_text") or item.get("translated_text", "")),
+                    self.CURRENT_COLUMN: str(item.get("draft_text", item.get("translated_text", ""))),
                     self.TIMING_COLUMN: (
                         f"TTS {float(item.get('prepared_duration', 0)):.2f}s\n"
                         f"Cho phép {float(item.get('allowed_duration', 0)):.2f}s\n"
@@ -501,6 +525,7 @@ class SyncRepairDialog(QDialog):
         editor.setDecimals(2)
         editor.setRange(0.0, 999999.99)
         editor.setSingleStep(0.01)
+        editor.setKeyboardTracking(False)
         editor.setSuffix(" s")
         editor.setValue(max(0.0, value))
         editor.valueChanged.connect(lambda _value, target_row=row: self._time_changed(target_row))
@@ -527,6 +552,8 @@ class SyncRepairDialog(QDialog):
             result[int(selector.data(Qt.ItemDataRole.UserRole))] = {
                 "checked": selector.checkState() == Qt.CheckState.Checked,
                 "translated_text": content.text(),
+                "edit_source": content.data(Qt.ItemDataRole.UserRole),
+                "awaiting_voice": self._awaiting_voice(row),
                 "speaker_id": speaker.currentText(),
                 "start": start.value(),
                 "end": end.value(),
@@ -620,6 +647,7 @@ class SyncRepairDialog(QDialog):
                     visible.add(row + 1)
         else:
             visible = set(self._default_visible_indexes)
+        visible.update(row for row in range(self.table.rowCount()) if self._awaiting_voice(row))
         for row in range(self.table.rowCount()):
             self.table.setRowHidden(row, row not in visible)
         self._update_summary()
@@ -630,23 +658,32 @@ class SyncRepairDialog(QDialog):
             return
         if item.column() != self.CURRENT_COLUMN:
             return
-        item.setData(Qt.ItemDataRole.UserRole, "manual")
-        status = self.table.item(item.row(), self.STATUS_COLUMN)
-        if status:
-            status.setText("Chờ tạo voice")
-        self._apply_search()
+        self.table.blockSignals(True)
+        try:
+            item.setData(Qt.ItemDataRole.UserRole, "manual")
+        finally:
+            self.table.blockSignals(False)
+        self._mark_awaiting_voice(item.row())
 
     def _speaker_changed(self, row: int) -> None:
-        status = self.table.item(row, self.STATUS_COLUMN)
-        if status:
-            status.setText("Chờ tạo voice")
-        self._update_summary()
+        self._mark_awaiting_voice(row)
 
     def _time_changed(self, row: int) -> None:
+        self._mark_awaiting_voice(row)
+
+    def _awaiting_voice(self, row: int) -> bool:
         status = self.table.item(row, self.STATUS_COLUMN)
-        if status:
-            status.setText("Chờ tạo voice")
-        self._update_summary()
+        return status is not None and status.text() == "Chờ tạo voice"
+
+    def _mark_awaiting_voice(self, row: int) -> None:
+        selector = self.table.item(row, self.SELECT_COLUMN)
+        status = self.table.item(row, self.STATUS_COLUMN)
+        update = self._row_update(row)
+        if selector is None or status is None or update is None:
+            return
+        status.setText("Chờ tạo voice")
+        self.draft_changed.emit(int(selector.data(Qt.ItemDataRole.UserRole)), update)
+        self._apply_search()
 
     def selected_ids(self) -> list[int]:
         selected: list[int] = []
@@ -682,28 +719,21 @@ class SyncRepairDialog(QDialog):
                 result[int(selector.data(Qt.ItemDataRole.UserRole))] = content.text().strip()
         return result
 
-    def segment_updates(self) -> dict[int, dict[str, Any]]:
-        result: dict[int, dict[str, Any]] = {}
-        for row in range(self.table.rowCount()):
-            selector = self.table.item(row, self.SELECT_COLUMN)
-            content = self.table.item(row, self.CURRENT_COLUMN)
-            speaker = self.table.cellWidget(row, self.SPEAKER_COLUMN)
-            start = self.table.cellWidget(row, self.START_COLUMN)
-            end = self.table.cellWidget(row, self.END_COLUMN)
-            if (
-                selector
-                and content
-                and isinstance(speaker, QComboBox)
-                and isinstance(start, QDoubleSpinBox)
-                and isinstance(end, QDoubleSpinBox)
-            ):
-                result[int(selector.data(Qt.ItemDataRole.UserRole))] = {
-                    "translated_text": content.text().strip(),
-                    "speaker_id": speaker.currentText().strip(),
-                    "start": start.value(),
-                    "end": end.value(),
-                }
-        return result
+    def _row_update(self, row: int) -> dict[str, Any] | None:
+        content = self.table.item(row, self.CURRENT_COLUMN)
+        speaker = self.table.cellWidget(row, self.SPEAKER_COLUMN)
+        start = self.table.cellWidget(row, self.START_COLUMN)
+        end = self.table.cellWidget(row, self.END_COLUMN)
+        if (content is None or not isinstance(speaker, QComboBox)
+                or not isinstance(start, QDoubleSpinBox) or not isinstance(end, QDoubleSpinBox)):
+            return None
+        return {
+            "translated_text": content.text().strip(),
+            "speaker_id": speaker.currentText().strip(),
+            "start": start.value(),
+            "end": end.value(),
+            "edit_source": content.data(Qt.ItemDataRole.UserRole) or "manual",
+        }
 
     def _request_ai(self) -> None:
         selected = self.selected_ids()
@@ -715,7 +745,6 @@ class SyncRepairDialog(QDialog):
             )
             return
         texts = self.edited_texts()
-        self.drafts_changed.emit(texts)
         self.ai_requested.emit({segment_id: texts[segment_id] for segment_id in selected})
 
     def _request_process(self) -> None:
@@ -727,13 +756,14 @@ class SyncRepairDialog(QDialog):
                 "Hãy đánh dấu ít nhất một checkbox trước khi tạo lại voice.",
             )
             return
-        selected = [
-            segment_id for segment_id in checked
-            if (row := self._row_by_segment_id.get(segment_id)) is not None
-            and (status := self.table.item(row, self.STATUS_COLUMN)) is not None
-            and status.text() == "Chờ tạo voice"
-        ]
-        if not selected:
+        selected_updates = {}
+        for segment_id in checked:
+            row = self._row_by_segment_id.get(segment_id)
+            if row is not None and self._awaiting_voice(row):
+                update = self._row_update(row)
+                if update is not None:
+                    selected_updates[segment_id] = update
+        if not selected_updates:
             QMessageBox.information(
                 self,
                 "Không có segment chờ tạo voice",
@@ -741,8 +771,6 @@ class SyncRepairDialog(QDialog):
                 "Hãy sửa nội dung, Start/End hoặc Speaker của row cần tạo lại voice.",
             )
             return
-        updates = self.segment_updates()
-        selected_updates = {segment_id: updates[segment_id] for segment_id in selected}
         invalid_time = [
             segment_id
             for segment_id, update in selected_updates.items()
@@ -773,7 +801,6 @@ class SyncRepairDialog(QDialog):
                 + ", ".join(f"#{item:04d}" for item in empty),
             )
             return
-        self.drafts_changed.emit(self.edited_texts())
         self.process_requested.emit(selected_updates)
 
     def apply_ai_results(self, translations: dict[int, str]) -> None:
@@ -819,6 +846,9 @@ class SyncRepairDialog(QDialog):
 
     def _update_summary(self) -> None:
         total = self.table.rowCount()
+        if not total and hasattr(self, "video_combo") and self.video_combo.count() == 0:
+            self.summary.setText("Không còn video lỗi.")
+            return
         visible = sum(1 for row in range(total) if not self.table.isRowHidden(row))
         selected = len(self.selected_ids())
         errors = sum(
@@ -830,8 +860,7 @@ class SyncRepairDialog(QDialog):
         awaiting = sum(
             1
             for row in range(total)
-            if self.table.item(row, self.STATUS_COLUMN)
-            and self.table.item(row, self.STATUS_COLUMN).text() == "Chờ tạo voice"
+            if self._awaiting_voice(row)
         )
         self.summary.setText(
             f"Đang hiển thị {visible}/{total} segment · {selected} đã chọn · "
@@ -843,7 +872,6 @@ class SyncRepairDialog(QDialog):
             QMessageBox.information(self, "Đang xử lý", "Hãy chờ tác vụ hiện tại hoàn thành.")
             event.ignore()
             return
-        self.drafts_changed.emit(self.edited_texts())
         super().closeEvent(event)
 
 

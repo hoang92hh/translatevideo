@@ -1,6 +1,7 @@
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
@@ -288,7 +289,9 @@ class AudioSyncStepPage(StepPage):
             )
         dialog.ai_requested.connect(lambda texts: self.ai_rewrite_requested.emit(dialog.candidate_id, texts))
         dialog.process_requested.connect(lambda texts: self.batch_repair_requested.emit(dialog.candidate_id, texts))
-        dialog.drafts_changed.connect(lambda texts: self._save_repair_drafts(dialog.candidate_id, texts))
+        dialog.draft_changed.connect(
+            lambda segment_id, update: self._save_repair_draft(dialog.candidate_id, segment_id, update)
+        )
         dialog.model_toggle_requested.connect(self.tts_model_toggle_requested.emit)
         dialog.video_changed.connect(self.repair_video_requested.emit)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
@@ -350,39 +353,35 @@ class AudioSyncStepPage(StepPage):
                 self._tts_model_loaded or bool(self._current_candidate()) and bool(provider) and provider != provider_id("edge"),
             )
 
-    def _save_repair_drafts(self, candidate_id: str, texts: dict[int, str]) -> None:
+    def _save_repair_draft(self, candidate_id: str, segment_id: int, update: dict[str, Any]) -> None:
         candidate = self.state.sync_candidate(candidate_id)
-        if not candidate or not Path(candidate.path).is_file():
-            return
         try:
-            payload = json.loads(Path(candidate.path).read_text(encoding="utf-8"))
-            raw_segments = payload.get("segments", [])
-            if not isinstance(raw_segments, list):
-                return
-            changed = False
-            for item in raw_segments:
-                if not isinstance(item, dict):
-                    continue
-                segment_id = int(item.get("id", -1))
-                if segment_id not in texts:
-                    continue
-                text = texts[segment_id].strip()
-                previous = str(item.get("draft_text") or item.get("translated_text", "")).strip()
-                if text and text != previous:
-                    item["draft_text"] = text
-                    item["edit_source"] = "manual"
-                    item["repair_status"] = "awaiting_voice"
-                    changed = True
-            if not changed:
-                return
+            if candidate is None:
+                raise ValueError("Không tìm thấy output Step 5.")
             manifest = Path(candidate.path)
+            payload = json.loads(manifest.read_text(encoding="utf-8"))
+            segment = next(
+                (item for item in payload["segments"] if isinstance(item, dict)
+                 and int(item.get("id", -1)) == segment_id),
+                None,
+            )
+            if segment is None:
+                raise ValueError(f"Không tìm thấy segment #{segment_id:04d}.")
+            segment.update(
+                draft_text=update["translated_text"],
+                draft_speaker_id=update["speaker_id"],
+                draft_start=update["start"],
+                draft_end=update["end"],
+                edit_source=update["edit_source"],
+                repair_status="awaiting_voice",
+            )
             temporary = manifest.with_suffix(f"{manifest.suffix}.part")
             temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             temporary.replace(manifest)
             self._candidate_payload = payload
             self._loaded_manifest_signature = None
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            return
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self._repair_dialog or self, "Không thể lưu bản nháp", str(exc))
 
     def set_repair_busy(self, busy: bool, message: str = "") -> None:
         self._repairing = busy

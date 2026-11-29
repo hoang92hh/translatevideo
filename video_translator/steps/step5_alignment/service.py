@@ -786,7 +786,7 @@ def repair_sync_segments(
         sync_segment["end"] = end
         sync_segment["speaker_id"] = speaker_id
         sync_segment.setdefault("original_translated_text", str(sync_segment.get("translated_text", "")))
-        previous_draft = str(sync_segment.get("draft_text") or sync_segment.get("translated_text", "")).strip()
+        previous_draft = str(sync_segment.get("draft_text", sync_segment.get("translated_text", ""))).strip()
         if text != previous_draft:
             sync_segment["edit_source"] = "manual"
         sync_segment["draft_text"] = text
@@ -937,6 +937,14 @@ def repair_sync_segments(
             sync_segment["sync_strategy"] = "local"
             sync_segment["borrowed_before"] = 0.0
             sync_segment["borrowed_after"] = 0.0
+
+    for segment_id in target_ids:
+        segment = sync_segments[segment_id]
+        if segment["status"] == "ready":
+            for field in ("draft_start", "draft_end", "draft_speaker_id"):
+                segment.pop(field, None)
+        else:
+            segment["repair_status"] = "awaiting_voice"
 
     video_timing_plan = build_video_timing_plan(
         [item for item in sync_payload.get("segments", []) if isinstance(item, dict)],

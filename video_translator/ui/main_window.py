@@ -1573,8 +1573,10 @@ class MainWindow(QMainWindow):
             "error": None,
             "refresh_warning": "",
         }
+        processed_ids: set[int] | None = None
 
         def succeeded(result: object) -> None:
+            nonlocal processed_ids
             outcome["handled"] = True
             data = result if isinstance(result, dict) else {}
             processed_ids = {
@@ -1590,7 +1592,6 @@ class MainWindow(QMainWindow):
             )
             message = str(data.get("message") or "Đã cập nhật các segment.")
             page.set_progress(100, message)
-            page.repair_finished(candidate_id, processed_ids)
             if not refreshed:
                 outcome["refresh_warning"] = (
                     "Các manifest đã cập nhật nhưng không thể nạp lại chuỗi candidate."
@@ -1604,6 +1605,8 @@ class MainWindow(QMainWindow):
         def finished() -> None:
             self.active_workers.discard(worker)
             worker.deleteLater()
+            if processed_ids is not None:
+                page.repair_finished(candidate_id, processed_ids)
             if not outcome["handled"]:
                 page.set_repair_busy(False)
                 outcome["error"] = {
@@ -1647,14 +1650,16 @@ class MainWindow(QMainWindow):
             "error": None,
             "refresh_warning": "",
         }
+        repaired = False
 
         def succeeded(result: object) -> None:
+            nonlocal repaired
             outcome["handled"] = True
+            repaired = True
             data = result if isinstance(result, dict) else {}
             refreshed = self.state.refresh_sync_candidate(candidate_id, activate_if_complete=True)
             message = str(data.get("message") or "Đã hoàn tất vay thời gian lân cận.")
             page.set_progress(100, message)
-            page.repair_finished(candidate_id)
             if not refreshed:
                 outcome["refresh_warning"] = (
                     "Manifest Step 5 đã cập nhật nhưng không thể nạp lại candidate."
@@ -1668,6 +1673,8 @@ class MainWindow(QMainWindow):
         def finished() -> None:
             self.active_workers.discard(worker)
             worker.deleteLater()
+            if repaired:
+                page.repair_finished(candidate_id)
             if not outcome["handled"]:
                 page.set_repair_busy(False)
                 outcome["error"] = {

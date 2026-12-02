@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
-from PySide6.QtWidgets import QDoubleSpinBox, QGridLayout, QLabel, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
 
 PERCENT_DECIMALS = 4
@@ -152,7 +152,7 @@ class VideoFramePreview(QWidget):
             self.canvas.update()
 
 
-class _RegionCanvas(VideoFrameCanvas):
+class RegionCanvas(VideoFrameCanvas):
     region_selected = Signal(object)
 
     def __init__(self) -> None:
@@ -170,9 +170,19 @@ class _RegionCanvas(VideoFrameCanvas):
             x, y, width, height = region
             overlay = QRectF(rect.x() + x * rect.width(), rect.y() + y * rect.height(),
                              width * rect.width(), height * rect.height())
-            painter.setPen(QPen(QColor("#53e0a1"), 2))
-            painter.setBrush(QColor(83, 224, 161, 40))
-            painter.drawRect(overlay.adjusted(1, 1, -1, -1))
+            if self._drag_start is None:
+                self.paint_region(painter, overlay)
+            else:
+                self.draw_region_outline(painter, overlay, QColor(83, 224, 161, 40))
+
+    def paint_region(self, painter: QPainter, overlay: QRectF) -> None:
+        self.draw_region_outline(painter, overlay, QColor(83, 224, 161, 40))
+
+    @staticmethod
+    def draw_region_outline(painter: QPainter, overlay: QRectF, fill: QColor | Qt.BrushStyle) -> None:
+        painter.setPen(QPen(QColor("#53e0a1"), 2))
+        painter.setBrush(fill)
+        painter.drawRect(overlay.adjusted(1, 1, -1, -1))
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._frame_rect().contains(event.position()):
@@ -198,12 +208,14 @@ class _RegionCanvas(VideoFrameCanvas):
 class FrameRegionPicker(VideoFramePreview):
     region_changed = Signal(object)
 
-    def __init__(self, empty_hint: str, frame_hint: str) -> None:
-        super().__init__(_RegionCanvas(), empty_hint, frame_hint)
+    def __init__(
+        self, empty_hint: str, frame_hint: str, *, compact: bool = False, canvas: RegionCanvas | None = None,
+    ) -> None:
+        super().__init__(canvas if canvas is not None else RegionCanvas(), empty_hint, frame_hint)
         self.region: FrameRegion | None = None
         self.canvas.region_selected.connect(self.set_region)
 
-        coordinates = QGridLayout()
+        coordinates = QHBoxLayout() if compact else QGridLayout()
         self.coordinate_fields: list[QDoubleSpinBox] = []
         for column, title in enumerate(("X từ mép trái", "Y từ mép trên", "Chiều rộng", "Chiều cao")):
             field = QDoubleSpinBox()
@@ -212,12 +224,22 @@ class FrameRegionPicker(VideoFramePreview):
             field.setSingleStep(0.1)
             field.setSuffix(" %")
             field.setKeyboardTracking(False)
-            label = QLabel(title)
+            label = QLabel(("X", "Y", "Rộng", "Cao")[column] if compact else title)
             label.setBuddy(field)
-            coordinates.addWidget(label, 0, column)
-            coordinates.addWidget(field, 1, column)
+            if compact:
+                field.setFixedWidth(100)
+                field.setToolTip(f"{title} (% khung hình)")
+                field.setAccessibleName(title)
+                coordinates.addWidget(label)
+                coordinates.addWidget(field)
+            else:
+                coordinates.addWidget(label, 0, column)
+                coordinates.addWidget(field, 1, column)
             self.coordinate_fields.append(field)
             field.valueChanged.connect(self._coordinates_changed)
+        if compact:
+            coordinates.setSpacing(4)
+            coordinates.addStretch()
         self.layout().addLayout(coordinates)
 
     def set_region(self, region: FrameRegion) -> None:

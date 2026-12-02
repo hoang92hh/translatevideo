@@ -335,6 +335,25 @@ class VideoRenderService:
         stderr = process.stderr.read() if process.stderr else ""
         return process.wait(), stderr
 
+    @staticmethod
+    def _subtitle_blur_filters(
+        source_label: str, region: tuple[float, float, float, float], strength: int,
+    ) -> list[str]:
+        x, y, width, height = region
+        # Align the crop and overlay to the same chroma grid for YUV 4:2:0.
+        left = f"floor(iw*{x}/2)*2"
+        top = f"floor(ih*{y}/2)*2"
+        right = f"min(iw,ceil(iw*{x + width}/2)*2)"
+        bottom = f"min(ih,ceil(ih*{y + height}/2)*2)"
+        strength = max(1, min(80, strength))
+        return [
+            f"[{source_label}]split=2[blur_base][blur_source]",
+            f"[blur_source]crop=w='{right}-{left}':h='{bottom}-{top}':x={left}:y={top}:exact=1,"
+            f"gblur=sigma={strength}:steps=3[blur_patch]",
+            f"[blur_base][blur_patch]overlay=x=floor(main_w*{x}/2)*2:"
+            f"y=floor(main_h*{y}/2)*2[video_blurred]",
+        ]
+
     def render(
         self,
         source_video_path: str | Path,
@@ -349,6 +368,9 @@ class VideoRenderService:
         burn_subtitle: bool,
         video_timing_plan: dict[str, Any] | None = None,
         progress: ProgressCallback | None = None,
+        *,
+        blur_subtitle_region: tuple[float, float, float, float] | None = None,
+        blur_subtitle_strength: int = 24,
     ) -> dict[str, Any]:
         source_video = Path(source_video_path)
         voice_track = Path(voice_track_path)
@@ -412,7 +434,14 @@ class VideoRenderService:
         if edits:
             video_filters, video_label = self._video_timing_filters(edits, duration)
             filter_parts.extend(video_filters)
-        if burn_subtitle and subtitle is not None and edits:
+        blur_original = False
+        if burn_subtitle and blur_subtitle_region is not None:
+            filter_parts.extend(self._subtitle_blur_filters(
+                video_label or "0:v:0", blur_subtitle_region, blur_subtitle_strength,
+            ))
+            video_label = "video_blurred"
+            blur_original = True
+        if burn_subtitle and video_label:
             filter_parts.append(
                 f"[{video_label}]{subtitle_filter}[video]"
             )
@@ -443,18 +472,18 @@ class VideoRenderService:
                 f"[{audio_inputs[0][1]}]aresample=48000,apad,"
                 f"atrim=duration={output_duration:.6f}[audio]"
             )
-        audio_filter = ";".join(filter_parts)
+        filter_graph = ";".join(filter_parts)
         video_map = f"[{video_label}]" if video_label else "0:v:0"
         if edits:
-            filter_script.write_text(audio_filter, encoding="utf-8")
+            filter_script.write_text(filter_graph, encoding="utf-8")
             # FFmpeg 7+ supports reading a complex filter graph from a file
             # with the slash-prefixed option. This avoids Windows command-line
             # length limits for long timing/audio graphs.
             command.extend(["-/filter_complex", str(filter_script)])
         else:
-            command.extend(["-filter_complex", audio_filter])
+            command.extend(["-filter_complex", filter_graph])
         command.extend(["-map", video_map, "-map", "[audio]"])
-        if burn_subtitle and subtitle is not None and not edits:
+        if burn_subtitle and not video_label:
             command.extend(["-vf", subtitle_filter])
         fallback_reason = ""
         if smart_copy:
@@ -546,6 +575,7 @@ class VideoRenderService:
             "background_volume": background_volume if background is not None else 0.0,
             "subtitle_created": subtitle is not None,
             "burned_subtitle": burn_subtitle,
+            "original_subtitle_blurred": blur_original,
             "video_timing_applied": bool(edits),
             "video_edit_count": len(edits),
             "source_video_duration": duration,

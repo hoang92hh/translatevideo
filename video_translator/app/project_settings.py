@@ -4,11 +4,13 @@ import re
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QShowEvent
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPen, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -28,6 +30,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -42,7 +45,7 @@ from ..ui.components import Card, FilePicker, ProviderPanel
 from ..steps.step5_alignment.ui import AudioSyncStepPage
 from ..steps.step6_render.ui import BuildAudioStepPage
 from ..steps.step7_export.subtitle_position_picker import SubtitlePositionPicker
-from ..steps.step7_export.subtitle_style import subtitle_anchor, subtitle_region
+from ..steps.step7_export.subtitle_style import subtitle_region
 from ..steps.step1_separation.ui import ExtractStepPage
 from ..steps.step2_transcription.ui.page import SpeechToTextProviderPanel, SpeechToTextStepPage
 from ..ui.translation_components import TranslationProviderSelector
@@ -286,16 +289,81 @@ class SingleVoiceTtsSettings(QWidget):
             self.edge_speed.setValue(float(values["speed"]))
 
 
+_SUBTITLE_FONT_PATTERN = re.compile(r"[\w .-]{1,80}")
+_SUBTITLE_EMPHASIS = (
+    ("subtitle_bold", "B", "Đậm", "font-weight: bold;"),
+    ("subtitle_italic", "I", "Nghiêng", "font-style: italic;"),
+    ("subtitle_underline", "U", "Gạch chân", "text-decoration: underline;"),
+    ("subtitle_strikeout", "S", "Gạch ngang", "text-decoration: line-through;"),
+)
+
+
+def _subtitle_tool(label: str) -> QToolButton:
+    button = QToolButton()
+    button.setFixedSize(28, 26)
+    button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    button.setAccessibleName(label)
+    button.setToolTip(label)
+    return button
+
+
+class _SubtitleColorButton(QToolButton):
+    color_changed = Signal()
+
+    def __init__(self, label: str) -> None:
+        super().__init__()
+        self.setFixedSize(28, 26)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(label)
+        self.clicked.connect(self._choose_color)
+
+    def set_color(self, value: str) -> None:
+        self.color_value = value
+        self.setToolTip(f"{self.accessibleName()} ({value})")
+        swatch = QPixmap(16, 12)
+        color = QColor(value)
+        swatch.fill(color if color.isValid() else QColor("#ffffff"))
+        painter = QPainter(swatch)
+        painter.setPen(QColor("#8f9bb0"))
+        painter.drawRect(0, 0, swatch.width() - 1, swatch.height() - 1)
+        painter.end()
+        self.setIcon(QIcon(swatch))
+
+    def _choose_color(self) -> None:
+        current = QColor(self.color_value)
+        color = QColorDialog.getColor(
+            current if current.isValid() else QColor("#ffffff"),
+            self, self.accessibleName(), QColorDialog.ColorDialogOption.DontUseNativeDialog,
+        )
+        if color.isValid():
+            self.set_color(color.name().upper())
+            self.color_changed.emit()
+
+
+def _subtitle_alignment_icon(index: int, vertical: bool) -> QIcon:
+    pixmap = QPixmap(16, 16)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setPen(QPen(QColor("#e8edf6"), 1))
+    if vertical:
+        painter.drawLine(2, 1, 13, 1)
+        painter.drawLine(2, 14, 13, 14)
+        y = (4, 7, 10)[index]
+        painter.drawLine(3, y, 12, y)
+        painter.drawLine(5, y + 2, 10, y + 2)
+    else:
+        for y, width in enumerate((12, 7, 12, 7)):
+            x = (2, (16 - width) // 2, 14 - width)[index]
+            painter.drawLine(x, 3 + y * 3, x + width - 1, 3 + y * 3)
+    painter.end()
+    return QIcon(pixmap)
+
+
 class RenderSettings(QWidget):
     def __init__(self) -> None:
         super().__init__()
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        position_card = Card("Vị trí phụ đề trên video")
-        self.position_picker = SubtitlePositionPicker()
-        position_card.content_layout.addWidget(self.position_picker)
-        root.addWidget(position_card)
-
         output_card = Card("Thành phần video", "Thiết lập chung áp dụng cho mọi video đầu ra trong batch.")
         voice_volume_control, self.voice_volume = self._volume_control(
             round(float(default_value(StepId.RENDER, "voice_volume")) * 100)
@@ -314,10 +382,6 @@ class RenderSettings(QWidget):
         )
         self.subtitle = QCheckBox("Tạo subtitle SRT")
         self.burn_subtitle = QCheckBox("Burn subtitle vào video")
-        self.subtitle.setChecked(bool(default_value(StepId.RENDER, "subtitle")))
-        self.burn_subtitle.setChecked(bool(default_value(StepId.RENDER, "burn_subtitle")))
-        self.subtitle.toggled.connect(self.burn_subtitle.setEnabled)
-        self.burn_subtitle.setEnabled(False)
         audio_grid = QGridLayout()
         voice_label = QLabel("Âm lượng voice mới")
         voice_label.setBuddy(self.voice_volume)
@@ -335,69 +399,144 @@ class RenderSettings(QWidget):
         export_options.addWidget(self.burn_subtitle)
         export_options.addStretch()
         output_card.content_layout.addLayout(export_options)
+        root.addWidget(output_card)
 
-        subtitle_card = Card(
-            "Kiểu phụ đề Step 7",
-            "Kiểu chữ áp dụng khi burn phụ đề vào video. Font cần được cài trên máy render.",
+        self.subtitle_position_card = Card("Vị trí phụ đề trên video")
+        self.position_picker = SubtitlePositionPicker()
+        self.subtitle_position_card.content_layout.addWidget(self.position_picker)
+        alignment_row = QHBoxLayout()
+        alignment_row.setSpacing(4)
+        self.subtitle_alignment = {}
+        for axis, title, options in (
+            ("horizontal", "Căn ngang", (("left", "trái"), ("center", "giữa"), ("right", "phải"))),
+            ("vertical", "Căn dọc", (("top", "trên"), ("middle", "giữa"), ("bottom", "dưới"))),
+        ):
+            alignment_row.addWidget(QLabel(title))
+            group = QButtonGroup(self)
+            buttons = {}
+            for index, (value, label) in enumerate(options):
+                button = _subtitle_tool(f"{title} {label}")
+                button.setCheckable(True)
+                button.setIcon(_subtitle_alignment_icon(index, axis == "vertical"))
+                group.addButton(button)
+                buttons[value] = button
+                alignment_row.addWidget(button)
+            self.subtitle_alignment[f"subtitle_align_{axis}"] = buttons
+            alignment_row.addSpacing(8)
+        self.subtitle_blur_original = QCheckBox("Làm mờ chữ gốc")
+        self.subtitle_blur_original.setToolTip("Làm mờ vùng đã khoanh và đặt phụ đề mới vào giữa vùng.")
+        self.subtitle_blur_strength = QSpinBox()
+        self.subtitle_blur_strength.setRange(1, 80)
+        self.subtitle_blur_strength.setFixedWidth(54)
+        self.subtitle_blur_strength.setToolTip("Tăng giá trị để làm mờ mạnh hơn.")
+        self.subtitle_blur_strength.setEnabled(False)
+        self.subtitle_blur_original.toggled.connect(self.subtitle_blur_strength.setEnabled)
+        blur_label = QLabel("Độ mờ")
+        blur_label.setBuddy(self.subtitle_blur_strength)
+        alignment_row.addWidget(self.subtitle_blur_original)
+        alignment_row.addWidget(blur_label)
+        alignment_row.addWidget(self.subtitle_blur_strength)
+        alignment_row.addStretch()
+        self.subtitle_position_card.content_layout.addLayout(alignment_row)
+        root.addWidget(self.subtitle_position_card)
+
+        self.subtitle_style_card = Card(
+            "Định dạng phụ đề",
         )
-        self.subtitle_font = QLineEdit(str(default_value(StepId.RENDER, "subtitle_font")))
-        self.subtitle_auto_size = QCheckBox("Tự động theo độ phân giải (52 px tại 1080p)")
-        self.subtitle_auto_size.setChecked(bool(default_value(StepId.RENDER, "subtitle_auto_size")))
+        self.subtitle_style_card.setProperty("subtitleControls", True)
+        self.subtitle_position_card.setProperty("subtitleControls", True)
+        self.subtitle_font = QComboBox()
+        self.subtitle_font.setEditable(True)
+        self.subtitle_font.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.subtitle_font.addItems([
+            family for family in QFontDatabase.families() if _SUBTITLE_FONT_PATTERN.fullmatch(family)
+        ])
+        self.subtitle_font.setFixedWidth(210)
+        self.subtitle_font.setAccessibleName("Font phụ đề")
+        self.subtitle_font.setToolTip("Chọn hoặc nhập tên font đã cài trên máy render.")
+        self.subtitle_auto_size = QCheckBox("Tự động")
+        self.subtitle_auto_size.setToolTip("Tự động chỉnh cỡ chữ theo độ phân giải (52 px tại 1080p).")
         self.subtitle_font_size = QSpinBox()
         self.subtitle_font_size.setRange(12, 240)
         self.subtitle_font_size.setSuffix(" px")
-        self.subtitle_font_size.setValue(int(default_value(StepId.RENDER, "subtitle_font_size")))
+        self.subtitle_font_size.setFixedWidth(76)
         self.subtitle_auto_size.toggled.connect(self.subtitle_font_size.setDisabled)
-        self.subtitle_font_size.setDisabled(self.subtitle_auto_size.isChecked())
-        self.subtitle_text_color = QLineEdit(str(default_value(StepId.RENDER, "subtitle_text_color")))
-        self.subtitle_outline_color = QLineEdit(str(default_value(StepId.RENDER, "subtitle_outline_color")))
+        self.subtitle_text_color = _SubtitleColorButton("Màu chữ")
+        self.subtitle_outline_color = _SubtitleColorButton("Màu viền")
         self.subtitle_outline_size = QSpinBox()
         self.subtitle_outline_size.setRange(0, 12)
-        self.subtitle_outline_size.setSuffix(" px tại 1080p")
-        self.subtitle_outline_size.setValue(int(default_value(StepId.RENDER, "subtitle_outline_size")))
-        self.subtitle_shadow_color = QLineEdit(str(default_value(StepId.RENDER, "subtitle_shadow_color")))
+        self.subtitle_outline_size.setSuffix(" px")
+        self.subtitle_outline_size.setFixedWidth(64)
+        self.subtitle_outline_size.setAccessibleName("Độ dày viền")
+        self.subtitle_outline_size.setToolTip("Độ dày viền tại 1080p.")
+        self.subtitle_shadow_color = _SubtitleColorButton("Màu bóng")
         self.subtitle_shadow_size = QSpinBox()
         self.subtitle_shadow_size.setRange(0, 12)
-        self.subtitle_shadow_size.setSuffix(" px tại 1080p")
-        self.subtitle_shadow_size.setValue(int(default_value(StepId.RENDER, "subtitle_shadow_size")))
-        self.subtitle_position = QComboBox()
-        for label, value in (
-            ("Dưới giữa", "bottom_center"), ("Dưới trái", "bottom_left"),
-            ("Dưới phải", "bottom_right"), ("Giữa", "middle_center"),
-            ("Trên giữa", "top_center"),
-        ):
-            self.subtitle_position.addItem(label, value)
-        self.subtitle_margin = QSpinBox()
-        self.subtitle_margin.setRange(0, 300)
-        self.subtitle_margin.setSuffix(" px tại 1080p")
-        self.subtitle_margin.setValue(int(default_value(StepId.RENDER, "subtitle_margin")))
+        self.subtitle_shadow_size.setSuffix(" px")
+        self.subtitle_shadow_size.setFixedWidth(64)
+        self.subtitle_shadow_size.setAccessibleName("Độ lệch bóng")
+        self.subtitle_shadow_size.setToolTip("Độ lệch bóng tại 1080p.")
         self.subtitle_max_lines = QSpinBox()
         self.subtitle_max_lines.setRange(1, 3)
-        self.subtitle_max_lines.setValue(int(default_value(StepId.RENDER, "subtitle_max_lines")))
-        self.position_picker.custom.toggled.connect(self.subtitle_position.setDisabled)
-        self.position_picker.custom.toggled.connect(self.subtitle_margin.setDisabled)
+        self.subtitle_max_lines.setFixedWidth(48)
+        self.subtitle_emphasis = {}
+        for key, glyph, label, style in _SUBTITLE_EMPHASIS:
+            button = _subtitle_tool(label)
+            button.setText(glyph)
+            button.setCheckable(True)
+            button.setStyleSheet(f"QToolButton {{ {style} }}")
+            self.subtitle_emphasis[key] = button
 
-        subtitle_grid = QGridLayout()
-        rows = (
-            (("Font", self.subtitle_font), ("Cỡ chữ cố định", self.subtitle_font_size),
-             ("", self.subtitle_auto_size)),
-            (("Màu chữ", self.subtitle_text_color), ("Màu viền", self.subtitle_outline_color),
-             ("Độ dày viền", self.subtitle_outline_size)),
-            (("Số dòng tối đa", self.subtitle_max_lines), ("Màu bóng", self.subtitle_shadow_color),
-             ("Độ lệch bóng", self.subtitle_shadow_size)),
-            (("Vị trí đặt sẵn", self.subtitle_position), ("Khoảng cách mép", self.subtitle_margin)),
-        )
-        for row, fields in enumerate(rows):
-            for column, (title, control) in enumerate(fields):
+        for fields in (
+            (("Font", self.subtitle_font), ("Cỡ", self.subtitle_font_size),
+             ("", self.subtitle_auto_size),
+             *(("", button) for button in self.subtitle_emphasis.values()),
+             ("Màu chữ", self.subtitle_text_color)),
+            (("Viền", self.subtitle_outline_color), ("", self.subtitle_outline_size),
+             ("Bóng", self.subtitle_shadow_color), ("", self.subtitle_shadow_size),
+             ("Số dòng tối đa", self.subtitle_max_lines)),
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            for title, control in fields:
                 if title:
                     label = QLabel(title)
                     label.setBuddy(control)
-                    subtitle_grid.addWidget(label, row * 2, column)
-                subtitle_grid.addWidget(control, row * 2 + 1, column)
-                subtitle_grid.setColumnStretch(column, 1)
-        subtitle_card.content_layout.addLayout(subtitle_grid)
-        root.addWidget(subtitle_card)
-        root.addWidget(output_card)
+                    row.addWidget(label)
+                row.addWidget(control)
+            row.addStretch()
+            self.subtitle_style_card.content_layout.addLayout(row)
+        root.addWidget(self.subtitle_style_card)
+
+        self.subtitle.toggled.connect(self._update_subtitle_controls)
+        self.burn_subtitle.toggled.connect(self._update_subtitle_controls)
+        self.set_values({})
+        self.subtitle_blur_original.toggled.connect(self._update_replacement_preview)
+        self.subtitle_auto_size.toggled.connect(self._update_replacement_preview)
+        self.subtitle_font.currentTextChanged.connect(self._update_replacement_preview)
+        for control in (
+            self.subtitle_blur_strength, self.subtitle_font_size, self.subtitle_outline_size,
+            self.subtitle_shadow_size,
+        ):
+            control.valueChanged.connect(self._update_replacement_preview)
+        for control in (self.subtitle_text_color, self.subtitle_outline_color, self.subtitle_shadow_color):
+            control.color_changed.connect(self._update_replacement_preview)
+        for button in self.subtitle_emphasis.values():
+            button.toggled.connect(self._update_replacement_preview)
+
+    def _update_replacement_preview(self, *_: object) -> None:
+        replace_original = self.subtitle_blur_original.isChecked()
+        for buttons in self.subtitle_alignment.values():
+            for button in buttons.values():
+                button.setEnabled(not replace_original)
+        self.position_picker.set_preview_settings(self.values())
+
+    def _update_subtitle_controls(self) -> None:
+        create_srt = self.subtitle.isChecked()
+        self.burn_subtitle.setEnabled(create_srt)
+        show_burn_settings = create_srt and self.burn_subtitle.isChecked()
+        self.subtitle_position_card.setVisible(show_burn_settings)
+        self.subtitle_style_card.setVisible(show_burn_settings)
 
     @staticmethod
     def _volume_control(value: int) -> tuple[QWidget, QSlider]:
@@ -416,8 +555,7 @@ class RenderSettings(QWidget):
         return container, control
 
     def values(self) -> dict[str, Any]:
-        region = self.position_picker.selected_region()
-        anchor = self.position_picker.legacy_anchor()
+        region = self.position_picker.region
         return {
             "provider": default_value(StepId.RENDER, "provider"),
             "include_video": default_value(StepId.RENDER, "include_video"),
@@ -429,18 +567,22 @@ class RenderSettings(QWidget):
             "background_volume": self.background_volume.value() / 100,
             "subtitle": self.subtitle.isChecked(),
             "burn_subtitle": self.subtitle.isChecked() and self.burn_subtitle.isChecked(),
-            "subtitle_font": self.subtitle_font.text().strip(),
+            "subtitle_font": self.subtitle_font.currentText().strip(),
             "subtitle_auto_size": self.subtitle_auto_size.isChecked(),
             "subtitle_font_size": self.subtitle_font_size.value(),
-            "subtitle_text_color": self.subtitle_text_color.text().strip(),
-            "subtitle_outline_color": self.subtitle_outline_color.text().strip(),
+            "subtitle_text_color": self.subtitle_text_color.color_value.strip(),
+            "subtitle_outline_color": self.subtitle_outline_color.color_value.strip(),
             "subtitle_outline_size": self.subtitle_outline_size.value(),
-            "subtitle_shadow_color": self.subtitle_shadow_color.text().strip(),
+            "subtitle_shadow_color": self.subtitle_shadow_color.color_value.strip(),
             "subtitle_shadow_size": self.subtitle_shadow_size.value(),
-            "subtitle_position": self.subtitle_position.currentData(),
-            "subtitle_margin": self.subtitle_margin.value(),
+            **{
+                key: next(value for value, button in buttons.items() if button.isChecked())
+                for key, buttons in self.subtitle_alignment.items()
+            },
+            **{key: button.isChecked() for key, button in self.subtitle_emphasis.items()},
             "subtitle_region_normalized": list(region) if region is not None else None,
-            "subtitle_anchor_normalized": list(anchor) if anchor is not None else None,
+            "subtitle_blur_original": self.subtitle_blur_original.isChecked(),
+            "subtitle_blur_strength": self.subtitle_blur_strength.value(),
             "subtitle_max_lines": self.subtitle_max_lines.value(),
         }
 
@@ -453,22 +595,25 @@ class RenderSettings(QWidget):
         self.background_volume.setValue(round(float(values["background_volume"]) * 100))
         self.subtitle.setChecked(bool(values["subtitle"]))
         self.burn_subtitle.setChecked(bool(values["burn_subtitle"]))
-        self.subtitle_font.setText(str(values["subtitle_font"]))
+        self.subtitle_font.setCurrentText(str(values["subtitle_font"]))
         self.subtitle_auto_size.setChecked(bool(values["subtitle_auto_size"]))
         self.subtitle_font_size.setValue(int(values["subtitle_font_size"]))
-        self.subtitle_text_color.setText(str(values["subtitle_text_color"]))
-        self.subtitle_outline_color.setText(str(values["subtitle_outline_color"]))
+        self.subtitle_text_color.set_color(str(values["subtitle_text_color"]))
+        self.subtitle_outline_color.set_color(str(values["subtitle_outline_color"]))
         self.subtitle_outline_size.setValue(int(values["subtitle_outline_size"]))
-        self.subtitle_shadow_color.setText(str(values["subtitle_shadow_color"]))
+        self.subtitle_shadow_color.set_color(str(values["subtitle_shadow_color"]))
         self.subtitle_shadow_size.setValue(int(values["subtitle_shadow_size"]))
-        position_index = self.subtitle_position.findData(str(values["subtitle_position"]))
-        self.subtitle_position.setCurrentIndex(max(0, position_index))
-        self.subtitle_margin.setValue(int(values["subtitle_margin"]))
+        for key, buttons in self.subtitle_alignment.items():
+            selected = str(values[key])
+            buttons.get(selected, buttons[default_value(StepId.RENDER, key)]).setChecked(True)
+        for key, button in self.subtitle_emphasis.items():
+            button.setChecked(bool(values[key]))
         self.subtitle_max_lines.setValue(int(values["subtitle_max_lines"]))
-        self.position_picker.load_region(
-            subtitle_region(values["subtitle_region_normalized"]),
-            subtitle_anchor(values["subtitle_anchor_normalized"]),
-        )
+        self.subtitle_blur_original.setChecked(bool(values["subtitle_blur_original"]))
+        self.subtitle_blur_strength.setValue(int(values["subtitle_blur_strength"]))
+        self.position_picker.load_region(subtitle_region(values["subtitle_region_normalized"]))
+        self._update_subtitle_controls()
+        self._update_replacement_preview()
 
 
 class ProjectSettingsDialog(QDialog):
@@ -902,8 +1047,8 @@ class ProjectSettingsDialog(QDialog):
             self.navigation.setCurrentRow(4)
             QMessageBox.warning(self, "Chưa xác nhận quyền giọng", "Hãy xác nhận quyền sử dụng giọng tham chiếu.")
             return
-        font = self.render.subtitle_font.text().strip()
-        if not re.fullmatch(r"[\w .-]{1,80}", font, flags=re.UNICODE):
+        font = self.render.subtitle_font.currentText().strip()
+        if not _SUBTITLE_FONT_PATTERN.fullmatch(font):
             self.navigation.setCurrentRow(self.navigation.count() - 1)
             QMessageBox.warning(self, "Font phụ đề không hợp lệ", "Hãy nhập tên font bằng chữ, số, dấu cách, dấu chấm hoặc gạch nối.")
             return
@@ -912,9 +1057,9 @@ class ProjectSettingsDialog(QDialog):
             self.render.subtitle_outline_color,
             self.render.subtitle_shadow_color,
         ):
-            if not re.fullmatch(r"#[0-9A-Fa-f]{6}", control.text().strip()):
+            if not re.fullmatch(r"#[0-9A-Fa-f]{6}", control.color_value.strip()):
                 self.navigation.setCurrentRow(self.navigation.count() - 1)
-                QMessageBox.warning(self, "Màu phụ đề không hợp lệ", "Hãy nhập màu theo dạng #RRGGBB, ví dụ #FFFFFF.")
+                QMessageBox.warning(self, "Màu phụ đề không hợp lệ", "Hãy mở ô màu phụ đề và chọn lại màu.")
                 return
         self.accept()
 

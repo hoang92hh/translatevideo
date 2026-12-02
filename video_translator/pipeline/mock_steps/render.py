@@ -13,7 +13,7 @@ from ...common.models import RenderCandidate, StepId, StepResult
 from ...config.step_defaults import with_defaults
 from ...steps.step7_export.service import VideoRenderService
 from ...steps.step7_export.subtitle_style import (
-    split_readable_cue, subtitle_dimensions, write_styled_ass,
+    DEFAULT_SUBTITLE_REGION, split_readable_cue, subtitle_dimensions, subtitle_region, write_styled_ass,
 )
 from ...state import ProjectState
 from .common import previous_segments
@@ -147,6 +147,9 @@ def execute(
     background_volume = max(0.0, min(1.0, float(settings["background_volume"])))
     create_subtitle = bool(settings["subtitle"])
     burn_subtitle = create_subtitle and bool(settings["burn_subtitle"])
+    blur_region = None
+    if burn_subtitle and settings["subtitle_blur_original"]:
+        blur_region = subtitle_region(settings["subtitle_region_normalized"]) or DEFAULT_SUBTITLE_REGION
 
     now = datetime.now(timezone.utc)
     candidate_id = f"render-{now.strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6]}"
@@ -167,7 +170,7 @@ def execute(
                 sync_payload = loaded_sync_payload
         if create_subtitle:
             video_width, video_height = renderer.probe_video_size(state.input_video)
-            font_size, _, _, _ = subtitle_dimensions(settings, video_width, video_height)
+            font_size, _, _ = subtitle_dimensions(settings, video_height)
             timings: dict[int, dict[str, object]] = {}
             if sync_payload:
                 timings = {
@@ -197,6 +200,8 @@ def execute(
                 styled_subtitle_output if burn_subtitle else subtitle_output if create_subtitle else None
             ),
             burn_subtitle=burn_subtitle,
+            blur_subtitle_region=blur_region,
+            blur_subtitle_strength=int(settings["subtitle_blur_strength"]) if blur_region is not None else 0,
             video_timing_plan=(
                 sync_payload.get("video_timing_plan")
                 if isinstance(sync_payload.get("video_timing_plan"), dict)

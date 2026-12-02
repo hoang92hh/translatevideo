@@ -86,9 +86,12 @@ STEP_DEFAULTS: Mapping[StepId, Mapping[str, Any]] = {
         "subtitle_text_color": "#FFFFFF",
         "subtitle_outline_color": "#000000", "subtitle_outline_size": 3,
         "subtitle_shadow_color": "#000000", "subtitle_shadow_size": 2,
-        "subtitle_position": "bottom_center", "subtitle_margin": 72,
-        "subtitle_region_normalized": None, "subtitle_anchor_normalized": None,
+        "subtitle_align_horizontal": "center", "subtitle_align_vertical": "bottom",
+        "subtitle_region_normalized": None,
+        "subtitle_blur_original": False, "subtitle_blur_strength": 24,
         "subtitle_max_lines": 2,
+        "subtitle_bold": False, "subtitle_italic": False,
+        "subtitle_underline": False, "subtitle_strikeout": False,
     },
 }
 

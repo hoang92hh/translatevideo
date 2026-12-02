@@ -64,6 +64,7 @@ class StepBatchDialog(QDialog):
         self.model_session_key = ""
         self.loaded_model_steps: set[StepId] = set()
         self.active_step_number: int | float = 1
+        self.setObjectName("stepBatchDialog")
         self.setWindowTitle("Chạy batch theo step")
         screen = parent.screen() if parent is not None else QGuiApplication.primaryScreen()
         if screen is not None:

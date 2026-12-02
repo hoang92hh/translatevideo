@@ -37,19 +37,39 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit, QListWidget {
 }
 QLineEdit:focus, QComboBox:focus, QTextEdit:focus { border-color: #38bdf8; }
 QComboBox::drop-down { border: none; width: 24px; }
+QWidget[subtitleControls="true"] QComboBox,
+QWidget[subtitleControls="true"] QSpinBox,
+QWidget[subtitleControls="true"] QDoubleSpinBox {
+    min-height: 20px; padding: 2px 5px; border-radius: 4px;
+}
+QWidget[subtitleControls="true"] QComboBox QLineEdit {
+    border: none; padding: 0;
+}
+QWidget[subtitleControls="true"] QToolButton {
+    background: #1d293d; border: 1px solid #34445f; border-radius: 4px; padding: 0;
+}
+QWidget[subtitleControls="true"] QToolButton:hover,
+QWidget[subtitleControls="true"] QToolButton:focus { border-color: #7dd3fc; }
+QWidget[subtitleControls="true"] QToolButton:checked {
+    background: #075985; border-color: #38bdf8;
+}
 QCheckBox { spacing: 8px; }
 QCheckBox[clearOption="true"]::indicator,
 QDialog#projectSettingsDialog QCheckBox::indicator,
-QDialog#projectSettingsDialog QTableWidget::indicator {
+QDialog#projectSettingsDialog QTableWidget::indicator,
+QDialog#stepBatchDialog QCheckBox::indicator {
     width: 16px; height: 16px; border: 1px solid #ffffff;
 }
-QDialog#syncRepairDialog QTableWidget::indicator {
+QDialog#syncRepairDialog QTableWidget::indicator,
+QDialog#stepBatchDialog QTableWidget::indicator {
     border: 1px solid #ffffff;
 }
 QCheckBox[clearOption="true"]::indicator:checked,
 QDialog#projectSettingsDialog QCheckBox::indicator:checked,
 QDialog#projectSettingsDialog QTableWidget::indicator:checked,
-QDialog#syncRepairDialog QTableWidget::indicator:checked {
+QDialog#syncRepairDialog QTableWidget::indicator:checked,
+QDialog#stepBatchDialog QCheckBox::indicator:checked,
+QDialog#stepBatchDialog QTableWidget::indicator:checked {
     image: url("__CHECKBOX_CHECK_ICON__");
 }
 QCheckBox#scriptEditorSelectAll { background: transparent; }

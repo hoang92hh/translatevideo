@@ -16,16 +16,16 @@ class _SubtitleCanvas(RegionCanvas):
         super().__init__()
         self.blur_only = blur_only
         self.settings: dict[str, Any] = {}
-        self._blur_key = None
-        self._blurred = QImage()
+        self._preview_key = None
+        self._processed = QImage()
 
     def paint_region(self, painter: QPainter, overlay: QRectF) -> None:
         separate_blur = self.settings.get("subtitle_blur_separate", False)
-        show_blur = (
+        show_effect = (
             separate_blur if self.blur_only
             else self.settings.get("subtitle_blur_original") and not separate_blur
         )
-        if not show_blur or self.region is None:
+        if not show_effect or self.region is None:
             super().paint_region(painter, overlay)
             return
 
@@ -34,15 +34,19 @@ class _SubtitleCanvas(RegionCanvas):
         crop = QRect(left, top, right - left, bottom - top)
         display_width = max(1, min(crop.width(), round(overlay.width())))
         display_height = max(1, min(crop.height(), round(overlay.height())))
-        strength = int(self.settings["subtitle_blur_strength"])
-        key = (self.image.cacheKey(), self.region, display_width, display_height, strength)
-        if key != self._blur_key:
-            self._blurred = self._blur_preview(crop, display_width, display_height, strength)
-            self._blur_key = key
+        restore_background = self.blur_only and self.settings.get("subtitle_restore_background", False)
+        strength = 0 if restore_background else int(self.settings["subtitle_blur_strength"])
+        key = (self.image.cacheKey(), self.region, display_width, display_height, restore_background, strength)
+        if key != self._preview_key:
+            if restore_background:
+                self._processed = self._restore_preview(crop, display_width, display_height)
+            else:
+                self._processed = self._blur_preview(crop, display_width, display_height, strength)
+            self._preview_key = key
 
         painter.save()
         painter.setClipRect(overlay, Qt.ClipOperation.IntersectClip)
-        painter.drawImage(overlay, self._blurred)
+        painter.drawImage(overlay, self._processed)
         if not self.blur_only:
             self._paint_sample(painter, overlay, crop, height)
         painter.restore()
@@ -61,6 +65,29 @@ class _SubtitleCanvas(RegionCanvas):
             pixels, (0, 0), strength * width / crop.width(), sigmaY=strength * height / crop.height(),
         )
         return QImage(blurred.data, width, height, blurred.strides[0], QImage.Format.Format_RGB888).copy()
+
+    def _restore_preview(self, crop: QRect, width: int, height: int) -> QImage:
+        import numpy as np
+
+        frame = self.image.convertToFormat(QImage.Format.Format_RGB888)
+        rows = np.frombuffer(frame.constBits(), dtype=np.uint8).reshape(frame.height(), frame.bytesPerLine())
+        pixels = rows[:, :frame.width() * 3].reshape(frame.height(), frame.width(), 3)
+        columns = np.linspace(crop.left(), crop.right(), width).round().astype(int)
+        lines = np.linspace(crop.top(), crop.bottom(), height).round().astype(int)
+        left = pixels[lines, max(0, crop.left() - 1)][:, None, :]
+        right = pixels[lines, min(frame.width() - 1, crop.right() + 1)][:, None, :]
+        top = pixels[max(0, crop.top() - 1), columns][None, :, :]
+        bottom = pixels[min(frame.height() - 1, crop.bottom() + 1), columns][None, :, :]
+
+        x = ((np.arange(width) + 0.5) / width)[None, :, None]
+        y = ((np.arange(height) + 0.5) / height)[:, None, None]
+        horizontal = left * (1 - x) + right * x
+        vertical = top * (1 - y) + bottom * y
+        horizontal_distance = np.minimum(x, 1 - x) * crop.width()
+        vertical_distance = np.minimum(y, 1 - y) * crop.height()
+        horizontal_weight = vertical_distance / (horizontal_distance + vertical_distance)
+        restored = np.rint(horizontal * horizontal_weight + vertical * (1 - horizontal_weight)).astype(np.uint8)
+        return QImage(restored.data, width, height, restored.strides[0], QImage.Format.Format_RGB888).copy()
 
     def _paint_sample(self, painter: QPainter, overlay: QRectF, crop: QRect, frame_height: int) -> None:
         settings = self.settings
@@ -93,7 +120,7 @@ class SubtitlePositionPicker(FrameRegionPicker):
     def __init__(self, *, blur_only: bool = False) -> None:
         canvas = _SubtitleCanvas(blur_only=blur_only)
         frame_hint = (
-            "Tua đến chỗ có chữ gốc rồi kéo để khoanh vùng cần làm mờ." if blur_only
+            "Tua đến chỗ có chữ gốc rồi kéo để khoanh vùng cần xử lý." if blur_only
             else "Tua đến chỗ có chữ gốc và kéo để khoanh vùng. Khi kéo, khung hiện hình gốc để dễ căn."
         )
         super().__init__(

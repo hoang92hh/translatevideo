@@ -159,6 +159,9 @@ def execute(
     background_volume = max(0.0, min(1.0, float(settings["background_volume"])))
     create_subtitle = bool(settings["subtitle"])
     burn_subtitle = create_subtitle and bool(settings["burn_subtitle"])
+    restore_background = burn_subtitle and bool(settings["subtitle_blur_separate"]) and bool(
+        settings["subtitle_restore_background"]
+    )
     blur_region = None
     if burn_subtitle:
         if settings["subtitle_blur_separate"]:
@@ -182,8 +185,10 @@ def execute(
             loaded_sync_payload = json.loads(Path(sync_candidate.path).read_text(encoding="utf-8"))
             if isinstance(loaded_sync_payload, dict):
                 sync_payload = loaded_sync_payload
+        video_size = None
         if create_subtitle:
-            video_width, video_height = renderer.probe_video_size(state.input_video)
+            video_size = renderer.probe_video_size(state.input_video, display_orientation=restore_background)
+            video_width, video_height = video_size
             font_size, _, _ = subtitle_dimensions(settings, video_height)
             timings: dict[int, dict[str, object]] = {}
             if sync_payload:
@@ -216,6 +221,8 @@ def execute(
             burn_subtitle=burn_subtitle,
             blur_subtitle_region=blur_region,
             blur_subtitle_strength=int(settings["subtitle_blur_strength"]) if blur_region is not None else 0,
+            restore_subtitle_background=restore_background,
+            subtitle_frame_size=video_size,
             video_timing_plan=(
                 sync_payload.get("video_timing_plan")
                 if isinstance(sync_payload.get("video_timing_plan"), dict)

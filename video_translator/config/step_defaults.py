@@ -90,6 +90,7 @@ STEP_DEFAULTS: Mapping[StepId, Mapping[str, Any]] = {
         "subtitle_region_normalized": None,
         "subtitle_blur_original": False, "subtitle_blur_strength": 24,
         "subtitle_blur_separate": False, "subtitle_blur_region_normalized": None,
+        "subtitle_restore_background": False,
         "subtitle_max_lines": 2,
         "subtitle_bold": False, "subtitle_italic": False,
         "subtitle_underline": False, "subtitle_strikeout": False,

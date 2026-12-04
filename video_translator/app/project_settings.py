@@ -440,7 +440,10 @@ class RenderSettings(QWidget):
         self.subtitle_position_card.content_layout.addWidget(self.subtitle_blur_separate)
         root.addWidget(self.subtitle_position_card)
 
-        self.subtitle_blur_card = Card("Vùng làm mờ chữ gốc")
+        self.subtitle_blur_card = Card("Vùng xử lý chữ gốc")
+        self.subtitle_restore_background = QCheckBox("Xóa chữ cũ và phục hồi nền")
+        self.subtitle_restore_background.setToolTip("Ước lượng nền từ các điểm ảnh quanh vùng đã khoanh.")
+        self.subtitle_blur_card.content_layout.addWidget(self.subtitle_restore_background)
         self.blur_picker = SubtitlePositionPicker(blur_only=True)
         self.subtitle_blur_card.content_layout.addWidget(self.blur_picker)
         self.subtitle_blur_card.setProperty("subtitleControls", True)
@@ -520,6 +523,7 @@ class RenderSettings(QWidget):
         self.subtitle_blur_original.toggled.connect(self._update_replacement_preview)
         self.subtitle_blur_separate.toggled.connect(self._update_subtitle_controls)
         self.subtitle_blur_separate.toggled.connect(self._update_replacement_preview)
+        self.subtitle_restore_background.toggled.connect(self._update_replacement_preview)
         self.subtitle_auto_size.toggled.connect(self._update_replacement_preview)
         self.subtitle_font.currentTextChanged.connect(self._update_replacement_preview)
         for control in (
@@ -536,7 +540,8 @@ class RenderSettings(QWidget):
         separate_blur = self.subtitle_blur_separate.isChecked()
         replace_original = self.subtitle_blur_original.isChecked() and not separate_blur
         self.subtitle_blur_original.setDisabled(separate_blur)
-        self.subtitle_blur_strength.setEnabled(separate_blur or replace_original)
+        restore_background = separate_blur and self.subtitle_restore_background.isChecked()
+        self.subtitle_blur_strength.setEnabled((separate_blur and not restore_background) or replace_original)
         for buttons in self.subtitle_alignment.values():
             for button in buttons.values():
                 button.setEnabled(not replace_original)
@@ -602,6 +607,7 @@ class RenderSettings(QWidget):
             "subtitle_region_normalized": list(region) if region is not None else None,
             "subtitle_blur_original": self.subtitle_blur_original.isChecked(),
             "subtitle_blur_separate": self.subtitle_blur_separate.isChecked(),
+            "subtitle_restore_background": self.subtitle_restore_background.isChecked(),
             "subtitle_blur_region_normalized": list(blur_region) if blur_region is not None else None,
             "subtitle_blur_strength": self.subtitle_blur_strength.value(),
             "subtitle_max_lines": self.subtitle_max_lines.value(),
@@ -632,6 +638,7 @@ class RenderSettings(QWidget):
         self.subtitle_max_lines.setValue(int(values["subtitle_max_lines"]))
         self.subtitle_blur_original.setChecked(bool(values["subtitle_blur_original"]))
         self.subtitle_blur_separate.setChecked(bool(values["subtitle_blur_separate"]))
+        self.subtitle_restore_background.setChecked(bool(values["subtitle_restore_background"]))
         self.subtitle_blur_strength.setValue(int(values["subtitle_blur_strength"]))
         self.position_picker.load_region(subtitle_region(values["subtitle_region_normalized"]))
         self.blur_picker.load_region(subtitle_region(values["subtitle_blur_region_normalized"]))

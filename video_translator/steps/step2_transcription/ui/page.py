@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -42,14 +43,25 @@ class SpeechToTextProviderPanel(ProviderPanel):
         default_model = controls["ocr_default_model"]
         form = self.stack.widget(0).layout()
         if isinstance(form, QFormLayout):
+            self._group_fields(form, controls["model"], controls["device"], controls["compute_type"])
+            self._group_checkboxes(form, controls["diarization"], controls["merge_contained_adjacent_segments"])
             checkbox_row, _ = form.getWidgetPosition(enabled)
             form.insertRow(checkbox_row + 1, self.region_picker)
+            scan_fields = self._group_fields(
+                form, controls["ocr_interval_seconds"], controls["ocr_short_interval_seconds"],
+                controls["ocr_extension_seconds"],
+            )
+            ocr_options = self._group_checkboxes(form, controls["ocr_short_fallback"], default_model)
+            model_fields = self._group_fields(
+                form, controls["ocr_det_model"], controls["ocr_rec_model"],
+                controls["ocr_image_mode"], controls["ocr_method"],
+            )
+            read_fields = self._group_fields(form, controls["ocr_seek_mode"], controls["ocr_text_score"])
+            ocr_rows = (self.region_picker, scan_fields, ocr_options, model_fields, read_fields)
 
             def set_ocr_rows(visible: bool) -> None:
-                form.setRowVisible(self.region_picker, visible)
-                for key, control in controls.items():
-                    if key.startswith("ocr_") and key != "ocr_enabled":
-                        form.setRowVisible(control, visible)
+                for row in ocr_rows:
+                    form.setRowVisible(row, visible)
 
             enabled.toggled.connect(set_ocr_rows)
             set_ocr_rows(enabled.isChecked())
@@ -60,6 +72,41 @@ class SpeechToTextProviderPanel(ProviderPanel):
 
         default_model.toggled.connect(set_model_controls)
         set_model_controls(default_model.isChecked())
+
+    @staticmethod
+    def _group_fields(form: QFormLayout, *controls: QWidget) -> QWidget:
+        row_index, _ = form.getWidgetPosition(controls[0])
+        group = QWidget()
+        grid = QGridLayout(group)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(4)
+        for column, control in enumerate(controls):
+            row = form.takeRow(control)
+            label = row.labelItem.widget()
+            if isinstance(label, QLabel):
+                label.setWordWrap(True)
+                label.setBuddy(control)
+            grid.addWidget(label, 0, column, Qt.AlignmentFlag.AlignBottom)
+            grid.addWidget(control, 1, column)
+            grid.setColumnStretch(column, 1)
+        form.insertRow(row_index, group)
+        return group
+
+    @staticmethod
+    def _group_checkboxes(form: QFormLayout, first: QWidget, second: QWidget) -> QWidget:
+        row_index, _ = form.getWidgetPosition(first)
+        form.takeRow(first)
+        form.takeRow(second)
+        group = QWidget()
+        row = QFormLayout(group)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setHorizontalSpacing(12)
+        row.setVerticalSpacing(4)
+        row.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        row.addRow(first, second)
+        form.insertRow(row_index, group)
+        return group
 
     def set_preview_video(self, path: str) -> None:
         self.region_picker.set_video(path)

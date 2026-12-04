@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 import time
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Any, Callable
 
 from ...errors import UserFacingError
 from ...common.services.ffmpeg_service import FFmpegError, FFmpegService
+from .subtitle_style import subtitle_pixel_box
 
 
 ProgressCallback = Callable[[int, str], None]
@@ -27,20 +29,31 @@ class VideoRenderService:
                 "Cài FFmpeg và bảo đảm ffmpeg/ffprobe có trong PATH rồi chạy lại Step 7.",
             ) from exc
 
-    def probe_video_size(self, video: str | Path) -> tuple[int, int]:
+    def probe_video_size(self, video: str | Path, *, display_orientation: bool = False) -> tuple[int, int]:
         if not self.ffmpeg.ffprobe_path:
             raise VideoRenderError("Thiếu FFprobe", "Không thể xác định độ phân giải để tạo phụ đề.")
         completed = subprocess.run(
             [self.ffmpeg.ffprobe_path, "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(video)],
+             "-show_entries", "stream=width,height:stream_side_data=rotation:stream_tags=rotate",
+             "-of", "json", str(video)],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=False,
         )
         try:
-            width, height = (int(value) for value in completed.stdout.strip().split("x"))
-            if completed.returncode != 0 or width <= 0 or height <= 0:
+            if completed.returncode != 0:
                 raise ValueError
-        except ValueError as exc:
+            stream = json.loads(completed.stdout)["streams"][0]
+            width, height = int(stream["width"]), int(stream["height"])
+            if width <= 0 or height <= 0:
+                raise ValueError
+            if display_orientation:
+                rotation = next(
+                    (item["rotation"] for item in stream.get("side_data_list", []) if "rotation" in item),
+                    stream.get("tags", {}).get("rotate", 0),
+                )
+                if round(float(rotation)) % 180 == 90:
+                    width, height = height, width
+        except (IndexError, KeyError, TypeError, ValueError) as exc:
             raise VideoRenderError("Không đọc được độ phân giải video", str(video)) from exc
         return width, height
 
@@ -354,6 +367,23 @@ class VideoRenderService:
             f"y=floor(main_h*{y}/2)*2[video_blurred]",
         ]
 
+    @staticmethod
+    def _subtitle_restore_filter(
+        source_label: str, region: tuple[float, float, float, float], frame_size: tuple[int, int],
+    ) -> str:
+        width, height = frame_size
+        left, top, right, bottom = subtitle_pixel_box(region, width, height)
+        box_width, box_height = right - left, bottom - top
+        if left < 2 or top < 2 or right > width - 2 or bottom > height - 2:
+            # Give delogo a border to sample when the marked region meets a frame edge.
+            return (
+                f"[{source_label}]pad=iw+4:ih+4:2:2,"
+                "fillborders=left=2:right=2:top=2:bottom=2:mode=smear,"
+                f"delogo=x={left + 2}:y={top + 2}:w={box_width}:h={box_height},"
+                "crop=iw-4:ih-4:2:2:exact=1[video_restored]"
+            )
+        return f"[{source_label}]delogo=x={left}:y={top}:w={box_width}:h={box_height}[video_restored]"
+
     def render(
         self,
         source_video_path: str | Path,
@@ -371,6 +401,8 @@ class VideoRenderService:
         *,
         blur_subtitle_region: tuple[float, float, float, float] | None = None,
         blur_subtitle_strength: int = 24,
+        restore_subtitle_background: bool = False,
+        subtitle_frame_size: tuple[int, int] | None = None,
     ) -> dict[str, Any]:
         source_video = Path(source_video_path)
         voice_track = Path(voice_track_path)
@@ -435,12 +467,21 @@ class VideoRenderService:
             video_filters, video_label = self._video_timing_filters(edits, duration)
             filter_parts.extend(video_filters)
         blur_original = False
+        restore_original = False
         if burn_subtitle and blur_subtitle_region is not None:
-            filter_parts.extend(self._subtitle_blur_filters(
-                video_label or "0:v:0", blur_subtitle_region, blur_subtitle_strength,
-            ))
-            video_label = "video_blurred"
-            blur_original = True
+            if restore_subtitle_background:
+                frame_size = subtitle_frame_size or self.probe_video_size(source_video, display_orientation=True)
+                filter_parts.append(self._subtitle_restore_filter(
+                    video_label or "0:v:0", blur_subtitle_region, frame_size,
+                ))
+                video_label = "video_restored"
+                restore_original = True
+            else:
+                filter_parts.extend(self._subtitle_blur_filters(
+                    video_label or "0:v:0", blur_subtitle_region, blur_subtitle_strength,
+                ))
+                video_label = "video_blurred"
+                blur_original = True
         if burn_subtitle and video_label:
             filter_parts.append(
                 f"[{video_label}]{subtitle_filter}[video]"
@@ -576,6 +617,7 @@ class VideoRenderService:
             "subtitle_created": subtitle is not None,
             "burned_subtitle": burn_subtitle,
             "original_subtitle_blurred": blur_original,
+            "original_subtitle_background_restored": restore_original,
             "video_timing_applied": bool(edits),
             "video_edit_count": len(edits),
             "source_video_duration": duration,

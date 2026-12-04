@@ -1,31 +1,57 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from video_translator.common.models import Segment, StepId, StepResult, StepStatus, SyncCandidate
+
+
+def resolve_sync_candidate(
+    candidates: Mapping[str, SyncCandidate], selected_id: str,
+) -> SyncCandidate | None:
+    selected = candidates.get(selected_id)
+    if selected and Path(selected.path).is_file():
+        return selected
+    return max(
+        (candidate for candidate in candidates.values() if Path(candidate.path).is_file()),
+        key=lambda candidate: candidate.created_at,
+        default=None,
+    )
+
 
 class SyncStateMixin:
     def sync_candidate(self, candidate_id: str) -> SyncCandidate | None:
         return self.sync_candidates.get(candidate_id)
 
     def select_sync_candidate(self, candidate_id: str) -> bool:
-        result = self._result_from_sync(candidate_id)
-        if result is None or int(result.metadata.get("error_count", 0)) > 0:
+        result = self._result_from_sync(candidate_id, allow_incomplete=True)
+        if result is None:
             return False
-        self.selected_sync_candidate_id = candidate_id
-        self.default_sync_candidate_id = candidate_id
-        self.results[StepId.SYNC] = result
-        self.statuses[StepId.SYNC] = StepStatus.DONE
-        self.invalidate_from(StepId.BUILD_AUDIO)
-        self.statuses[StepId.BUILD_AUDIO] = StepStatus.READY
-        self.step_changed.emit(StepId.SYNC.value)
-        self.step_changed.emit(StepId.BUILD_AUDIO.value)
+        self._activate_sync_result(candidate_id, result)
         self.project_changed.emit()
         self.save_project()
         return True
 
-    def refresh_sync_candidate(self, candidate_id: str, activate_if_complete: bool = True) -> bool:
+    def _activate_sync_result(self, candidate_id: str, result: StepResult) -> None:
+        self.selected_sync_candidate_id = candidate_id
+        self.default_sync_candidate_id = candidate_id
+        self.results[StepId.SYNC] = result
+        has_errors = bool(result.metadata.get("error_count"))
+        self.statuses[StepId.SYNC] = StepStatus.ERROR if has_errors else StepStatus.DONE
+        self._clear_sync_dependent_selections()
+        self.invalidate_from(StepId.BUILD_AUDIO)
+        if not has_errors:
+            self.statuses[StepId.BUILD_AUDIO] = StepStatus.READY
+            self.step_changed.emit(StepId.BUILD_AUDIO.value)
+        self.step_changed.emit(StepId.SYNC.value)
+
+    def _clear_sync_dependent_selections(self) -> None:
+        self.selected_build_audio_candidate_id = ""
+        self.default_build_audio_candidate_id = ""
+        self.selected_render_candidate_id = ""
+
+    def refresh_sync_candidate(self, candidate_id: str) -> bool:
         result = self._result_from_sync(candidate_id, allow_incomplete=True)
         if result is None:
             return False
@@ -35,20 +61,11 @@ class SyncStateMixin:
             candidate.error_count = error_count
             candidate.summary = result.summary
             candidate.metadata = dict(result.metadata)
-        self.results[StepId.SYNC] = result
-        self.statuses[StepId.SYNC] = StepStatus.ERROR if error_count else StepStatus.DONE
-        self.invalidate_from(StepId.BUILD_AUDIO)
-        if error_count:
-            if self.selected_sync_candidate_id == candidate_id:
-                self.selected_sync_candidate_id = ""
-            if self.default_sync_candidate_id == candidate_id:
-                self.default_sync_candidate_id = ""
-        elif activate_if_complete:
-            self.selected_sync_candidate_id = candidate_id
-            self.default_sync_candidate_id = candidate_id
-            self.statuses[StepId.BUILD_AUDIO] = StepStatus.READY
-            self.step_changed.emit(StepId.BUILD_AUDIO.value)
-        self.step_changed.emit(StepId.SYNC.value)
+        selected = resolve_sync_candidate(self.sync_candidates, self.selected_sync_candidate_id)
+        if selected and selected.id == candidate_id:
+            self._activate_sync_result(candidate_id, result)
+        else:
+            self.step_changed.emit(StepId.SYNC.value)
         self.project_changed.emit()
         self.save_project()
         return True
@@ -93,7 +110,7 @@ class SyncStateMixin:
             self.results[StepId.TTS] = tts
             self.statuses[StepId.TTS] = StepStatus.DONE
             self.step_changed.emit(StepId.TTS.value)
-        return self.refresh_sync_candidate(sync_candidate_id, activate_if_complete=True)
+        return self.refresh_sync_candidate(sync_candidate_id)
 
     def remove_sync_candidate(self, candidate_id: str) -> None:
         removed_selected = candidate_id == self.selected_sync_candidate_id
@@ -101,7 +118,7 @@ class SyncStateMixin:
         current = self.results.get(StepId.SYNC)
         current_id = str(current.metadata.get("sync_candidate_id", "")) if current else ""
         self.sync_candidates.pop(candidate_id, None)
-        fallback = self._latest_valid_sync_candidate()
+        fallback = resolve_sync_candidate(self.sync_candidates, self.selected_sync_candidate_id)
         if removed_default:
             self.default_sync_candidate_id = fallback.id if fallback else ""
         if removed_selected:
@@ -109,6 +126,7 @@ class SyncStateMixin:
         if current_id == candidate_id or removed_selected:
             if fallback and self.select_sync_candidate(fallback.id):
                 return
+            self._clear_sync_dependent_selections()
             self.invalidate_from(StepId.SYNC)
             if self.statuses[StepId.TTS] == StepStatus.DONE:
                 self.statuses[StepId.SYNC] = StepStatus.READY
@@ -119,36 +137,22 @@ class SyncStateMixin:
     def _restore_selected_sync(self) -> None:
         if StepId.TTS not in self.results:
             return
+        candidate = resolve_sync_candidate(self.sync_candidates, self.selected_sync_candidate_id)
         current = self.results.get(StepId.SYNC)
         current_id = str(current.metadata.get("sync_candidate_id", "")) if current else ""
-        if current_id and current_id in self.sync_candidates:
-            restored = self._result_from_sync(current_id, allow_incomplete=True)
-            if restored:
-                self.results[StepId.SYNC] = restored
-                self.statuses[StepId.SYNC] = (
-                    StepStatus.ERROR
-                    if int(restored.metadata.get("error_count", 0))
-                    else StepStatus.DONE
-                )
-                return
-        choices = (self.selected_sync_candidate_id, self.default_sync_candidate_id)
-        candidate = next(
-            (self.sync_candidate(item) for item in choices if item and self._result_from_sync(item)),
-            None,
-        )
-        candidate = candidate or self._latest_valid_sync_candidate()
-        if not candidate:
+        result = self._result_from_sync(candidate.id, allow_incomplete=True) if candidate else None
+        if candidate is None or result is None:
+            if current_id:
+                self.invalidate_from(StepId.SYNC)
             return
-        result = self._result_from_sync(candidate.id)
-        if result:
-            self.selected_sync_candidate_id = candidate.id
-            self.default_sync_candidate_id = candidate.id
-            self.results[StepId.SYNC] = result
-            self.statuses[StepId.SYNC] = StepStatus.DONE
-
-    def _latest_valid_sync_candidate(self) -> SyncCandidate | None:
-        valid = [item for item in self.sync_candidates.values() if self._result_from_sync(item.id)]
-        return max(valid, key=lambda item: item.created_at, default=None)
+        self.selected_sync_candidate_id = candidate.id
+        self.default_sync_candidate_id = candidate.id
+        self.results[StepId.SYNC] = result
+        has_errors = bool(result.metadata.get("error_count"))
+        self.statuses[StepId.SYNC] = StepStatus.ERROR if has_errors else StepStatus.DONE
+        if has_errors or (current_id and current_id != candidate.id):
+            self._clear_sync_dependent_selections()
+            self.invalidate_from(StepId.BUILD_AUDIO)
 
     def _result_from_sync(
         self,
@@ -163,6 +167,7 @@ class SyncStateMixin:
             return None
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
+            error_count = int(payload.get("error_count", 0))
             raw_segments = payload.get("segments", [])
             segments = [
                 Segment(
@@ -187,13 +192,13 @@ class SyncStateMixin:
             ]
         except (AttributeError, OSError, ValueError, TypeError, json.JSONDecodeError):
             return None
-        error_count = int(payload.get("error_count", 0))
         if not segments or (error_count and not allow_incomplete):
             return None
-        playable_segments = [item for item in segments if item.end > item.start]
-        ready_files = [Path(item.synced_audio_file) for item in playable_segments if item.synced_audio_file]
-        expected_ready = len(playable_segments) - error_count
-        if len(ready_files) != expected_ready or any(not item.is_file() for item in ready_files):
+        if any(
+            not segment.synced_audio_file or not Path(segment.synced_audio_file).is_file()
+            for segment, item in zip(segments, raw_segments, strict=True)
+            if segment.end > segment.start and item.get("status", "ready") == "ready"
+        ):
             return None
         metadata = {
             **candidate.metadata,

@@ -134,7 +134,7 @@ def write_styled_ass(
     usable_height = max(1, box_height - 2 * padding)
     max_lines = max(1, min(int(settings["subtitle_max_lines"]), int(usable_height / (font_size * 1.3))))
     max_units = max(1, int(usable_width / (font_size * 0.8)))
-    if settings.get("subtitle_blur_original"):
+    if settings.get("subtitle_blur_original") and not settings.get("subtitle_blur_separate"):
         column, row = 1, 1
     else:
         column = _HORIZONTAL_ALIGNMENT.get(str(settings.get("subtitle_align_horizontal")), 1)

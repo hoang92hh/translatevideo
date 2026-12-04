@@ -76,6 +76,9 @@ class BuildAudioStateMixin:
         )
         candidate = candidate or self._latest_valid_build_audio_candidate()
         if not candidate:
+            if current or any(choices):
+                self._clear_sync_dependent_selections()
+                self.invalidate_from(StepId.BUILD_AUDIO)
             return
         result = self._result_from_build_audio(candidate.id)
         if result:
@@ -92,7 +95,9 @@ class BuildAudioStateMixin:
         ]
         return max(valid, key=lambda item: item.created_at, default=None)
 
-    def _result_from_build_audio(self, candidate_id: str) -> StepResult | None:
+    def _result_from_build_audio(
+        self, candidate_id: str, *, require_selected_source: bool = True,
+    ) -> StepResult | None:
         candidate = self.build_audio_candidate(candidate_id)
         if not candidate:
             return None
@@ -108,6 +113,8 @@ class BuildAudioStateMixin:
             )
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             return None
+        if require_selected_source and source_sync_id != self.selected_sync_candidate_id:
+            return None
         source = self._result_from_sync(source_sync_id)
         if duration <= 0 or source is None:
             return None
@@ -115,6 +122,7 @@ class BuildAudioStateMixin:
             **candidate.metadata,
             **payload,
             "build_audio_candidate_id": candidate.id,
+            "source_sync_candidate_id": source_sync_id,
         }
         return StepResult(
             step=StepId.BUILD_AUDIO,

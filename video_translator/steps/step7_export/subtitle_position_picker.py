@@ -12,14 +12,20 @@ from .subtitle_style import (
 
 
 class _SubtitleCanvas(RegionCanvas):
-    def __init__(self) -> None:
+    def __init__(self, *, blur_only: bool) -> None:
         super().__init__()
+        self.blur_only = blur_only
         self.settings: dict[str, Any] = {}
         self._blur_key = None
         self._blurred = QImage()
 
     def paint_region(self, painter: QPainter, overlay: QRectF) -> None:
-        if not self.settings.get("subtitle_blur_original") or self.region is None:
+        separate_blur = self.settings.get("subtitle_blur_separate", False)
+        show_blur = (
+            separate_blur if self.blur_only
+            else self.settings.get("subtitle_blur_original") and not separate_blur
+        )
+        if not show_blur or self.region is None:
             super().paint_region(painter, overlay)
             return
 
@@ -37,7 +43,8 @@ class _SubtitleCanvas(RegionCanvas):
         painter.save()
         painter.setClipRect(overlay, Qt.ClipOperation.IntersectClip)
         painter.drawImage(overlay, self._blurred)
-        self._paint_sample(painter, overlay, crop, height)
+        if not self.blur_only:
+            self._paint_sample(painter, overlay, crop, height)
         painter.restore()
         self.draw_region_outline(painter, overlay, Qt.BrushStyle.NoBrush)
 
@@ -83,11 +90,15 @@ class _SubtitleCanvas(RegionCanvas):
 
 
 class SubtitlePositionPicker(FrameRegionPicker):
-    def __init__(self) -> None:
-        canvas = _SubtitleCanvas()
+    def __init__(self, *, blur_only: bool = False) -> None:
+        canvas = _SubtitleCanvas(blur_only=blur_only)
+        frame_hint = (
+            "Tua đến chỗ có chữ gốc rồi kéo để khoanh vùng cần làm mờ." if blur_only
+            else "Tua đến chỗ có chữ gốc và kéo để khoanh vùng. Khi kéo, khung hiện hình gốc để dễ căn."
+        )
         super().__init__(
             "Hãy chọn video trong Project & Input để xem trước.",
-            "Tua đến chỗ có chữ gốc và kéo để khoanh vùng. Khi kéo, khung hiện hình gốc để dễ căn.",
+            frame_hint,
             compact=True,
             canvas=canvas,
         )

@@ -123,10 +123,22 @@ def execute(
     progress: Callable[[int, str], None] | None = None,
 ) -> StepResult:
     settings = with_defaults(StepId.RENDER, settings)
-    segments = previous_segments(state, StepId.RENDER)
+    build_result = state.previous_result(StepId.RENDER)
     build_candidate = state.build_audio_candidate(state.selected_build_audio_candidate_id)
-    if build_candidate is None or not Path(build_candidate.audio_file).is_file():
+    if (
+        build_result is None or build_candidate is None
+        or not Path(build_candidate.audio_file).is_file()
+    ):
         raise RuntimeError("Step 7 cần một voice track Step 6 hoàn chỉnh còn tồn tại.")
+    sync_id = str(
+        build_result.metadata.get("source_sync_candidate_id") or build_candidate.source_sync_candidate_id
+    )
+    if (
+        build_result.metadata.get("build_audio_candidate_id") != build_candidate.id
+        or sync_id != state.selected_sync_candidate_id
+    ):
+        raise RuntimeError("Hãy chạy Step 6 với output Step 5 đang chọn trước khi chạy Step 7.")
+    segments = previous_segments(state, StepId.RENDER)
 
     voice_volume = max(0.0, min(1.0, float(settings["voice_volume"])))
     include_original_voice = bool(settings["include_original_voice"])
@@ -148,8 +160,11 @@ def execute(
     create_subtitle = bool(settings["subtitle"])
     burn_subtitle = create_subtitle and bool(settings["burn_subtitle"])
     blur_region = None
-    if burn_subtitle and settings["subtitle_blur_original"]:
-        blur_region = subtitle_region(settings["subtitle_region_normalized"]) or DEFAULT_SUBTITLE_REGION
+    if burn_subtitle:
+        if settings["subtitle_blur_separate"]:
+            blur_region = subtitle_region(settings["subtitle_blur_region_normalized"]) or DEFAULT_SUBTITLE_REGION
+        elif settings["subtitle_blur_original"]:
+            blur_region = subtitle_region(settings["subtitle_region_normalized"]) or DEFAULT_SUBTITLE_REGION
 
     now = datetime.now(timezone.utc)
     candidate_id = f"render-{now.strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6]}"
@@ -162,7 +177,6 @@ def execute(
     try:
         renderer = VideoRenderService()
         sync_payload: dict[str, Any] = {}
-        sync_id = build_candidate.source_sync_candidate_id
         sync_candidate = state.sync_candidate(sync_id)
         if sync_candidate and Path(sync_candidate.path).is_file():
             loaded_sync_payload = json.loads(Path(sync_candidate.path).read_text(encoding="utf-8"))

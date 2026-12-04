@@ -26,7 +26,7 @@ from .steps.step1_separation.state import AudioStateMixin
 from .steps.step2_transcription.state import TranscriptStateMixin
 from .steps.step3_translation.state import TranslationStateMixin
 from .steps.step4_tts.state import TtsStateMixin
-from .steps.step5_alignment.state import SyncStateMixin
+from .steps.step5_alignment.state import SyncStateMixin, resolve_sync_candidate
 from .steps.step6_render.state import BuildAudioStateMixin
 from .steps.step7_export.state import RenderStateMixin
 
@@ -134,7 +134,8 @@ class ProjectState(
             for item in project.sync_candidates
             if item.get("id")
         }
-        self.selected_sync_candidate_id = project.selected_sync_candidate_id
+        selected_sync = resolve_sync_candidate(self.sync_candidates, project.selected_sync_candidate_id)
+        self.selected_sync_candidate_id = selected_sync.id if selected_sync else ""
         self.default_sync_candidate_id = project.default_sync_candidate_id
         self.build_audio_candidates = {
             item["id"]: BuildAudioCandidate(**item)
@@ -211,7 +212,6 @@ class ProjectState(
             StepId.STT: ("input_candidate_id", self.selected_audio_candidate_id),
             StepId.TRANSLATE: ("source_transcript_candidate_id", self.selected_transcript_candidate_id),
             StepId.TTS: ("source_translation_candidate_id", self.selected_translation_candidate_id),
-            StepId.SYNC: ("source_tts_candidate_id", self.selected_tts_candidate_id),
             StepId.BUILD_AUDIO: ("source_sync_candidate_id", self.selected_sync_candidate_id),
             StepId.RENDER: ("source_build_audio_candidate_id", self.selected_build_audio_candidate_id),
         }
@@ -507,6 +507,8 @@ class ProjectState(
             self.sync_candidates[candidate.id] = candidate
         sync_id = str(result.metadata.get("recommended_sync_candidate_id", ""))
         if sync_id and sync_id in self.sync_candidates:
+            if sync_id != self.selected_sync_candidate_id:
+                self._clear_sync_dependent_selections()
             self.selected_sync_candidate_id = sync_id
             self.default_sync_candidate_id = sync_id
         for candidate in result.build_audio_candidates:
@@ -589,10 +591,11 @@ class ProjectState(
             StepId.STT: self._result_from_transcript,
             StepId.TRANSLATE: self._result_from_translation,
             StepId.TTS: self._result_from_tts,
-            StepId.BUILD_AUDIO: self._result_from_build_audio,
         }
         if step == StepId.SYNC:
             return self._result_from_sync(candidate_id, allow_incomplete=True)
+        if step == StepId.BUILD_AUDIO:
+            return self._result_from_build_audio(candidate_id, require_selected_source=False)
         if step == StepId.RENDER:
             return self._result_from_render(candidate_id, require_selected_source=False)
         loader = loaders.get(step)

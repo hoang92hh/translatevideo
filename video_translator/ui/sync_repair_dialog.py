@@ -267,11 +267,15 @@ class SyncRepairDialog(QDialog):
         )
         self._refresh_controls()
 
-    def set_error_videos(self, error_video_ids: set[str]) -> None:
+    def set_scanned_videos(self, videos: list[tuple[str, str]], error_video_ids: set[str]) -> None:
+        self._videos = videos
         self._error_video_ids = error_video_ids
         self.set_error_scan_loading(False)
-        self._pending_error_filter = self.only_error_videos.isChecked()
-        self._apply_pending_error_filter()
+        if self.only_error_videos.isChecked():
+            self._pending_error_filter = True
+            self._apply_pending_error_filter()
+        else:
+            self._populate_video_combo(videos)
 
     def _apply_pending_error_filter(self) -> None:
         if self.isVisible() and self._pending_error_filter and not (

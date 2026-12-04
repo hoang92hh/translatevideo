@@ -198,7 +198,7 @@ class BuildAudioStepPage(StepPage):
         QMessageBox.information(
             self,
             "Không thể chọn",
-            "File voice hoặc manifest Step 6 không còn hợp lệ.",
+            "Hãy chọn output Step 6 được tạo từ input Step 5 hiện tại và còn đủ file voice, manifest.",
         )
 
     def _open_audio(self) -> None:

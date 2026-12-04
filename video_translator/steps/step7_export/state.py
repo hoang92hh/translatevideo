@@ -50,6 +50,10 @@ class RenderStateMixin:
         )
         candidate = candidate or self._latest_valid_render_candidate()
         if not candidate:
+            if current or self.selected_render_candidate_id:
+                self.selected_render_candidate_id = ""
+                self.results.pop(StepId.RENDER, None)
+                self.statuses[StepId.RENDER] = StepStatus.READY
             return
         result = self._result_from_render(candidate.id)
         if result:
@@ -93,7 +97,13 @@ class RenderStateMixin:
         source = self.results.get(StepId.BUILD_AUDIO)
         source_id = str(source.metadata.get("build_audio_candidate_id", "")) if source else ""
         if source_id != source_build_audio_id:
-            source = self._result_from_build_audio(source_build_audio_id)
+            source = self._result_from_build_audio(
+                source_build_audio_id, require_selected_source=require_selected_source,
+            )
+        if require_selected_source and (
+            source is None or source.metadata.get("source_sync_candidate_id") != self.selected_sync_candidate_id
+        ):
+            return None
         subtitle = Path(candidate.subtitle_file) if candidate.subtitle_file else None
         artifacts = {
             "output_video": str(video),

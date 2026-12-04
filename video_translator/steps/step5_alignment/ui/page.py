@@ -19,6 +19,7 @@ from video_translator.common.models import StepId, StepResult
 from video_translator.config.step_defaults import default_value
 from video_translator.steps.step4_tts.service import release_tts_session
 from video_translator.steps.step4_tts.providers import provider_id
+from video_translator.steps.step5_alignment.state import resolve_sync_candidate
 from video_translator.ui.sync_repair_dialog import SyncRepairDialog
 from video_translator.ui.specs import FieldSpec, ProviderSpec, StepSpec
 from video_translator.ui.steps.base import StepPage
@@ -279,20 +280,24 @@ class AudioSyncStepPage(StepPage):
         if self._repair_dialog and self._repair_dialog.isVisible():
             self._repair_dialog.set_error_scan_loading(True)
 
-    def finish_repair_video_scan(self, error_video_ids: set[str]) -> None:
+    def finish_repair_video_scan(self, videos: list[tuple[str, str]], error_video_ids: set[str]) -> None:
+        self._repair_videos = videos
         if self._repair_dialog and self._repair_dialog.isVisible():
-            self._repair_dialog.set_error_videos(error_video_ids)
+            self._repair_dialog.set_scanned_videos(videos, error_video_ids)
 
     def show_repair_video(self, video_id: str) -> None:
         dialog = self._repair_dialog
         if not dialog or not dialog.isVisible():
             return
-        self._refresh_candidates(candidate_id=self.state.selected_sync_candidate_id)
-        candidate = self._current_candidate()
-        candidate_id = candidate.id if candidate and self._candidate_payload else ""
+        candidate = resolve_sync_candidate(self.state.sync_candidates, self.state.selected_sync_candidate_id)
+        candidate_id = ""
+        if candidate:
+            self._refresh_candidates(candidate_id=candidate.id)
+            if self._candidate_payload:
+                candidate_id = candidate.id
         if dialog.candidate_id and dialog.candidate_id != candidate_id:
             release_tts_session(dialog.candidate_id)
-        dialog.set_candidate(candidate_id, dict(self._candidate_payload), video_id)
+        dialog.set_candidate(candidate_id, dict(self._candidate_payload) if candidate_id else {}, video_id)
         self._update_tts_model_button()
 
     def _clear_repair_dialog(self, dialog: SyncRepairDialog) -> None:
@@ -391,7 +396,7 @@ class AudioSyncStepPage(StepPage):
         QMessageBox.information(
             self,
             "Output chưa sẵn sàng",
-            "Hãy sửa hết segment lỗi và bảo đảm các file đã đồng bộ còn tồn tại.",
+            "Hãy kiểm tra manifest và các file âm thanh của những segment đã đồng bộ.",
         )
 
     def _open_manifest(self) -> None:

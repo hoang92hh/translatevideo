@@ -425,12 +425,11 @@ class RenderSettings(QWidget):
             alignment_row.addSpacing(8)
         self.subtitle_blur_original = QCheckBox("Làm mờ chữ gốc")
         self.subtitle_blur_original.setToolTip("Làm mờ vùng đã khoanh và đặt phụ đề mới vào giữa vùng.")
+        self.subtitle_blur_separate = QCheckBox("Dùng khung riêng để làm mờ chữ gốc")
         self.subtitle_blur_strength = QSpinBox()
         self.subtitle_blur_strength.setRange(1, 80)
         self.subtitle_blur_strength.setFixedWidth(54)
         self.subtitle_blur_strength.setToolTip("Tăng giá trị để làm mờ mạnh hơn.")
-        self.subtitle_blur_strength.setEnabled(False)
-        self.subtitle_blur_original.toggled.connect(self.subtitle_blur_strength.setEnabled)
         blur_label = QLabel("Độ mờ")
         blur_label.setBuddy(self.subtitle_blur_strength)
         alignment_row.addWidget(self.subtitle_blur_original)
@@ -438,7 +437,14 @@ class RenderSettings(QWidget):
         alignment_row.addWidget(self.subtitle_blur_strength)
         alignment_row.addStretch()
         self.subtitle_position_card.content_layout.addLayout(alignment_row)
+        self.subtitle_position_card.content_layout.addWidget(self.subtitle_blur_separate)
         root.addWidget(self.subtitle_position_card)
+
+        self.subtitle_blur_card = Card("Vùng làm mờ chữ gốc")
+        self.blur_picker = SubtitlePositionPicker(blur_only=True)
+        self.subtitle_blur_card.content_layout.addWidget(self.blur_picker)
+        self.subtitle_blur_card.setProperty("subtitleControls", True)
+        root.addWidget(self.subtitle_blur_card)
 
         self.subtitle_style_card = Card(
             "Định dạng phụ đề",
@@ -512,6 +518,8 @@ class RenderSettings(QWidget):
         self.burn_subtitle.toggled.connect(self._update_subtitle_controls)
         self.set_values({})
         self.subtitle_blur_original.toggled.connect(self._update_replacement_preview)
+        self.subtitle_blur_separate.toggled.connect(self._update_subtitle_controls)
+        self.subtitle_blur_separate.toggled.connect(self._update_replacement_preview)
         self.subtitle_auto_size.toggled.connect(self._update_replacement_preview)
         self.subtitle_font.currentTextChanged.connect(self._update_replacement_preview)
         for control in (
@@ -525,18 +533,28 @@ class RenderSettings(QWidget):
             button.toggled.connect(self._update_replacement_preview)
 
     def _update_replacement_preview(self, *_: object) -> None:
-        replace_original = self.subtitle_blur_original.isChecked()
+        separate_blur = self.subtitle_blur_separate.isChecked()
+        replace_original = self.subtitle_blur_original.isChecked() and not separate_blur
+        self.subtitle_blur_original.setDisabled(separate_blur)
+        self.subtitle_blur_strength.setEnabled(separate_blur or replace_original)
         for buttons in self.subtitle_alignment.values():
             for button in buttons.values():
                 button.setEnabled(not replace_original)
-        self.position_picker.set_preview_settings(self.values())
+        settings = self.values()
+        self.position_picker.set_preview_settings(settings)
+        self.blur_picker.set_preview_settings(settings)
 
     def _update_subtitle_controls(self) -> None:
         create_srt = self.subtitle.isChecked()
         self.burn_subtitle.setEnabled(create_srt)
         show_burn_settings = create_srt and self.burn_subtitle.isChecked()
         self.subtitle_position_card.setVisible(show_burn_settings)
+        self.subtitle_blur_card.setVisible(show_burn_settings and self.subtitle_blur_separate.isChecked())
         self.subtitle_style_card.setVisible(show_burn_settings)
+
+    def set_preview_video(self, path: str) -> None:
+        self.position_picker.set_video(path)
+        self.blur_picker.set_video(path)
 
     @staticmethod
     def _volume_control(value: int) -> tuple[QWidget, QSlider]:
@@ -556,6 +574,7 @@ class RenderSettings(QWidget):
 
     def values(self) -> dict[str, Any]:
         region = self.position_picker.region
+        blur_region = self.blur_picker.region
         return {
             "provider": default_value(StepId.RENDER, "provider"),
             "include_video": default_value(StepId.RENDER, "include_video"),
@@ -582,6 +601,8 @@ class RenderSettings(QWidget):
             **{key: button.isChecked() for key, button in self.subtitle_emphasis.items()},
             "subtitle_region_normalized": list(region) if region is not None else None,
             "subtitle_blur_original": self.subtitle_blur_original.isChecked(),
+            "subtitle_blur_separate": self.subtitle_blur_separate.isChecked(),
+            "subtitle_blur_region_normalized": list(blur_region) if blur_region is not None else None,
             "subtitle_blur_strength": self.subtitle_blur_strength.value(),
             "subtitle_max_lines": self.subtitle_max_lines.value(),
         }
@@ -610,8 +631,10 @@ class RenderSettings(QWidget):
             button.setChecked(bool(values[key]))
         self.subtitle_max_lines.setValue(int(values["subtitle_max_lines"]))
         self.subtitle_blur_original.setChecked(bool(values["subtitle_blur_original"]))
+        self.subtitle_blur_separate.setChecked(bool(values["subtitle_blur_separate"]))
         self.subtitle_blur_strength.setValue(int(values["subtitle_blur_strength"]))
         self.position_picker.load_region(subtitle_region(values["subtitle_region_normalized"]))
+        self.blur_picker.load_region(subtitle_region(values["subtitle_blur_region_normalized"]))
         self._update_subtitle_controls()
         self._update_replacement_preview()
 
@@ -855,7 +878,7 @@ class ProjectSettingsDialog(QDialog):
         panel = self.step_panels.get(StepId.STT)
         if isinstance(panel, SpeechToTextProviderPanel):
             panel.set_preview_video(path)
-        self.render.position_picker.set_video(path)
+        self.render.set_preview_video(path)
 
     def _refresh_video_groups(self, *_args: object) -> None:
         if not hasattr(self, "video_table"):

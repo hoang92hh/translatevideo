@@ -207,6 +207,7 @@ def execute(
         metadata = {
             "source_tts_candidate_id": state.selected_tts_candidate_id,
             "sync_candidate_id": candidate_id,
+            "recommended_sync_candidate_id": candidate_id,
             "max_speed": max_speed,
             "following_gap_seconds": following_gap_seconds,
             "auto_extend_video": auto_extend_video,
@@ -218,8 +219,6 @@ def execute(
             "error_count": error_count,
             "status": "completed" if error_count == 0 else "needs_edit",
         }
-        if error_count == 0:
-            metadata["recommended_sync_candidate_id"] = candidate_id
         payload = {
             "version": 1,
             "candidate_id": candidate_id,

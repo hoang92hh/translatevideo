@@ -102,7 +102,9 @@ PROVIDER_DEFAULTS: Mapping[tuple[StepId, str], Mapping[str, Any]] = {
     (StepId.TRANSLATE, OPENCODE_GO_PROVIDER_NAME): {"model": OPENCODE_GO_MODEL},
     (StepId.TRANSLATE, CHATGPT_WEB_PROVIDER_NAME): {"model": WEB_CURRENT_MODEL},
     (StepId.TRANSLATE, CLAUDE_WEB_PROVIDER_NAME): {"model": WEB_CURRENT_MODEL},
-    (StepId.TTS, VIENEU_PROVIDER): {"voice": VIENEU_VOICES[0]},
+    (StepId.TTS, VIENEU_PROVIDER): {
+        "voice": VIENEU_VOICES[0], "temperature": 0.8, "top_k": 25, "top_p": 0.95,
+    },
     (StepId.TTS, MELO_OPENVOICE_PROVIDER): {"voice": MELO_SPEAKERS[0]},
     (StepId.TTS, EDGE_TTS_PROVIDER): {"voice": EDGE_VOICES[0]},
     (StepId.TTS, PIPER_PROVIDER): {

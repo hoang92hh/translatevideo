@@ -1,6 +1,17 @@
 # Build bộ ứng dụng Windows
 
-Thư mục phát hành chỉ có `extension`, `huong_dan_su_dung`, `models`, `reference`, `tool`, `setup.exe` và `translatevideo.exe`. Code giao diện và worker được đóng trong `translatevideo.exe`; cấu hình dependency được đóng trong `setup.exe`. `environment` được tạo trên máy nhận sau khi chạy setup, không đưa vào file nén.
+Mã giao diện, gồm phần vẽ vùng lấy tọa độ, và mã worker OCR được đóng trong `translatevideo.exe`. `setup.exe` cài PySide6, RapidOCR và OpenCV (qua RapidOCR) vào `environment` trên máy nhận. OCR V25 cần profile CUDA với ONNX Runtime GPU. Lần đầu dùng OCR có thể cần tải model.
+
+## Build cả hai file exe
+
+Chạy tại gốc repository với môi trường Python đã có của dự án.
+
+```powershell
+.\environment\app\.venv\Scripts\python.exe -m pip install pyinstaller
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_application.ps1 -Target all
+```
+
+Hai file `translatevideo.exe` và `setup.exe` được tạo trong `build_application\release`.
 
 ## Tạo hoặc cập nhật translatevideo.exe
 
@@ -8,7 +19,6 @@ Sau khi sửa tính năng thuần code, chạy tại gốc repository:
 
 ```powershell
 Set-Location 'G:\workspace\multiple_voice\translatevideo'
-.\environment\app\.venv\Scripts\python.exe -m pip install pyinstaller
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_application.ps1 -Target app
 ```
 
@@ -39,10 +49,11 @@ release/
   reference/
   tool/ffmpeg/bin/ffmpeg.exe
   tool/ffmpeg/bin/ffprobe.exe
+  api_keys.env.example
   setup.exe
   translatevideo.exe
 ```
 
-Chạy cả hai lệnh build ít nhất một lần trước khi nén `release`. Script chép các thư mục tài nguyên vào `release` nếu chưa có; khi sửa tài liệu, extension hoặc reference, hãy sao chép lại thư mục tương ứng. `models` để trống nếu chưa có model cần phân phối. Không đưa `video_translator`, `pyproject.toml`, `scripts`, `translanguage.egg-info`, `.git`, `environment` từ máy build vào file nén.
+Chạy `-Target all` trước khi nén `release`. Mỗi lượt build chép lại tài liệu, extension, reference, FFmpeg và file mẫu API key từ repository. Các tệp chỉ có trong `release` được giữ lại. `models` để trống nếu chưa có model cần phân phối. Khi tạo file nén, chỉ chọn các mục trong bố cục trên.
 
 Ứng dụng sử dụng `reference` và `models` ở cạnh exe. Chrome extension cần được nạp thủ công. Runtime riêng của Piper/Melo chưa được setup này cài; hai provider đó cần cách cài bổ sung trước khi sử dụng. Bản cài hiện là online, GPU CUDA tự động dùng nhánh 12.6 đã kiểm chứng; máy không tương thích sẽ dùng CPU.

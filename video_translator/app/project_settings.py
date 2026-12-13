@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGridLayout,
@@ -160,6 +161,30 @@ class SingleVoiceTtsSettings(QWidget):
         form.addRow("Thiết bị", device)
         form.addRow("File giọng tham chiếu", reference)
         form.addRow("Quyền sử dụng", consent)
+        if provider == VIENEU_PROVIDER:
+            sampling = QWidget()
+            row = QHBoxLayout(sampling)
+            row.setContentsMargins(0, 0, 0, 0)
+            self.vieneu_sampling = {}
+            for key, label, minimum, maximum, tooltip in (
+                ("temperature", "Temperature", 0.0, 2.0, "0 luôn chọn token có xác suất cao nhất."),
+                ("top_k", "Top K", 0, 1024, "0 tắt giới hạn số token được xét."),
+                ("top_p", "Top P", 0.01, 1.0, "1.00 tắt giới hạn theo tổng xác suất."),
+            ):
+                control = QSpinBox() if key == "top_k" else QDoubleSpinBox()
+                control.setRange(minimum, maximum)
+                if isinstance(control, QDoubleSpinBox):
+                    control.setDecimals(2)
+                    control.setSingleStep(0.01)
+                control.setValue(default_value(StepId.TTS, key, provider))
+                control.setToolTip(tooltip)
+                name = QLabel(label)
+                name.setBuddy(control)
+                row.addWidget(name)
+                row.addWidget(control)
+                self.vieneu_sampling[key] = control
+            row.addStretch()
+            form.addRow(sampling)
         self.reference_pages[provider] = {
             "voice": voice,
             "speed": speed,
@@ -220,6 +245,8 @@ class SingleVoiceTtsSettings(QWidget):
             voice = controls["voice"].currentText()
             reference = controls["reference"].value()
             profile = {"voice": voice, "reference_voice": reference}
+            if provider == VIENEU_PROVIDER:
+                base.update({key: control.value() for key, control in self.vieneu_sampling.items()})
             return {
                 **base,
                 "voice": voice,
@@ -276,6 +303,9 @@ class SingleVoiceTtsSettings(QWidget):
                 str(values.get("reference_voice", profile.get("reference_voice", "")))
             )
             controls["consent"].setChecked(bool(values["voice_consent"]))
+            if provider == VIENEU_PROVIDER:
+                for key, control in self.vieneu_sampling.items():
+                    control.setValue(values[key])
         elif provider == PIPER_PROVIDER:
             self.piper_model.field.setText(str(values.get("model_path", profile.get("model_path", ""))))
             self.piper_speaker.setValue(int(profile.get("piper_speaker_id", values["piper_speaker_id"]) or 0))

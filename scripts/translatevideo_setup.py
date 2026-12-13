@@ -11,15 +11,12 @@ import tomllib
 from pathlib import Path
 
 
-CUDA_INDEX = "https://download.pytorch.org/whl/cu126"
-
-
 def run(*command: str, cwd: Path | None = None) -> None:
     print(">", subprocess.list2cmdline(command), flush=True)
     subprocess.run(command, cwd=cwd, check=True)
 
 
-def cuda_candidate() -> bool:
+def cuda_variant() -> str | None:
     try:
         result = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,compute_cap,driver_version", "--format=csv,noheader"],
@@ -30,22 +27,29 @@ def cuda_candidate() -> bool:
             float(line.split(",")[1].strip())
             for line in result.stdout.splitlines() if len(line.split(",")) >= 3
         ]
-        return any(capability >= 6.0 for capability in capabilities)
+        capability = max(capabilities, default=0)
+        if capability >= 12.0:
+            return "cu128"
+        return "cu126" if capability >= 6.0 else None
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return False
+        return None
 
 
-def install(root: Path, staging: Path, profile: str, manifest: dict) -> None:
+def install(staging: Path, cuda: str | None, manifest: dict) -> None:
+    profile = "cuda" if cuda else "cpu"
     run("py", "-3.13", "-m", "venv", str(staging / "app" / ".venv"))
     python = staging / "app" / ".venv" / "Scripts" / "python.exe"
     run(str(python), "-m", "pip", "install", "--upgrade", "pip", "wheel", "setuptools<82")
-    requirements = manifest["project"]["dependencies"] + manifest["project"]["optional-dependencies"][profile]
+    extra = "cuda-blackwell" if cuda == "cu128" else profile
+    requirements = manifest["project"]["dependencies"] + manifest["project"]["optional-dependencies"][extra]
     run(str(python), "-m", "pip", "install", *requirements)
-    if profile == "cuda":
+    if cuda:
         run(str(python), "-m", "pip", "install", "--force-reinstall", "--no-deps",
-            "torch==2.11.0+cu126", "torchvision==0.26.0+cu126", "--index-url", CUDA_INDEX)
+            f"torch==2.11.0+{cuda}", f"torchvision==0.26.0+{cuda}",
+            "--index-url", f"https://download.pytorch.org/whl/{cuda}")
         run(str(python), "-c", "import torch, onnxruntime as ort, ctranslate2; "
             "assert torch.cuda.is_available(), 'PyTorch CUDA unavailable'; "
+            "torch.zeros(1, device='cuda'); torch.cuda.synchronize(); "
             "assert 'CUDAExecutionProvider' in ort.get_available_providers(), 'ONNX CUDA unavailable'; "
             "assert ctranslate2.get_cuda_device_count() > 0, 'CTranslate2 CUDA unavailable'")
     run(str(python), "-m", "pip", "check")
@@ -84,9 +88,10 @@ def main() -> int:
         return 1
     os.environ["PATH"] = str(ffmpeg) + os.pathsep + os.environ.get("PATH", "")
     target = root / "environment"
-    profile = "cuda" if not args.cpu and cuda_candidate() else "cpu"
+    cuda = None if args.cpu else cuda_variant()
+    profile = "cuda" if cuda else "cpu"
     try:
-        install(root, target, profile, manifest)
+        install(target, cuda, manifest)
     except (OSError, subprocess.CalledProcessError) as exc:
         if profile != "cuda":
             print(f"Cài đặt thất bại: {exc}. environment chưa hoàn tất; không dùng launcher.")
@@ -94,7 +99,7 @@ def main() -> int:
         print(f"CUDA không đạt kiểm tra ({exc}); tạo lại môi trường sạch theo CPU.")
         shutil.rmtree(target)
         try:
-            install(root, target, "cpu", manifest)
+            install(target, None, manifest)
         except (OSError, subprocess.CalledProcessError) as cpu_exc:
             print(f"Cài đặt CPU thất bại: {cpu_exc}. environment chưa hoàn tất.")
             return 1

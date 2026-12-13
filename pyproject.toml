@@ -34,6 +34,12 @@ cuda = [
     # Giữ cùng ONNX Runtime GPU với môi trường OCR V25 đã xác minh trên GTX 1060.
     "onnxruntime-gpu==1.23.2",
 ]
+cuda-blackwell = [
+    "audio-separator[gpu]>=0.47,<1",
+    "nvidia-cublas-cu12==12.8.4.1",
+    "nvidia-cudnn-cu12==9.10.2.21",
+    "onnxruntime-gpu==1.23.2",
+]
 
 [project.scripts]
 translanguage = "video_translator.app:main"

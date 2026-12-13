@@ -29,7 +29,7 @@ MELO_LANGUAGE_CODES = provider_value("melo", "LANGUAGE_CODES")
 
 
 _CURRENT_REQUEST_ID = ""
-_VIENEU_MODELS: dict[str, Any] = {}
+_VIENEU_MODELS: dict[tuple[str, str, int], Any] = {}
 _PIPER_VOICES: dict[str, Any] = {}
 _MELO_MODELS: dict[tuple[str, str], Any] = {}
 _MELO_CONVERTERS: dict[str, Any] = {}
@@ -207,27 +207,93 @@ def segment_result(
     }
 
 
-def run_vieneu(settings: dict[str, Any], segments: list[dict[str, Any]], output: Path) -> dict[str, Any]:
-    requested = str(settings["device"])
-    if requested == "CPU":
-        backend, actual = "onnx", "CPU (ONNX)"
-    else:
+def load_vieneu(backend: str, dtype: str, batch_size: int) -> Any:
+    from vieneu import Vieneu
+
+    key = (backend, dtype, batch_size)
+    if key not in _VIENEU_MODELS:
+        emit({"type": "progress", "value": 1, "message": f"Đang nạp VieNeu-TTS ({backend}, {dtype})…"})
+        if backend == "pytorch":
+            import torch
+
+            if dtype == "bfloat16" and not torch.cuda.is_bf16_supported(including_emulation=False):
+                raise RuntimeError("GPU CUDA này không có hỗ trợ BF16 phần cứng cho VieNeu-TTS.")
+            torch.zeros(1, device="cuda")
+            _VIENEU_MODELS[key] = Vieneu(
+                backend=backend, device="cuda", dtype=dtype, max_batch_size=batch_size,
+            )
+        else:
+            _VIENEU_MODELS[key] = Vieneu(backend=backend, device="cpu", precision="fp32")
+    return _VIENEU_MODELS[key]
+
+
+def vieneu_fallback_allowed(settings: dict[str, Any], exc: RuntimeError) -> bool:
+    requested = settings.get("vieneu_runtime_device", settings["device"])
+    message = str(exc).lower()
+    return requested == "Auto" and any(
+        marker in message for marker in (
+            "cuda", "cublas", "cudnn", "out of memory", "no kernel image",
+        )
+    )
+
+
+def vieneu_cpu_fallback(exc: RuntimeError) -> None:
+    emit({
+        "type": "progress", "value": 1,
+        "message": f"VieNeu-TTS chuyển sang CPU ONNX FP32. {exc}",
+    })
+
+
+def vieneu_model(settings: dict[str, Any]) -> tuple[Any, str, str, int]:
+    requested = str(settings.get("vieneu_runtime_device", settings["device"]))
+    if requested != "CPU":
         try:
             import torch
-            has_cuda = bool(torch.cuda.is_available())
         except ImportError:
-            has_cuda = False
-        if requested == "GPU" and not has_cuda:
+            torch = None
+        if torch is not None and torch.cuda.is_available():
+            dtype = str(settings.get("vieneu_gpu_dtype", "float32"))
+            batch_size = int(settings.get("vieneu_gpu_batch_size", 1))
+            try:
+                return load_vieneu("pytorch", dtype, batch_size), "pytorch", dtype, batch_size
+            except RuntimeError as exc:
+                if not vieneu_fallback_allowed(settings, exc):
+                    raise
+                vieneu_cpu_fallback(exc)
+        elif requested == "GPU":
             raise RuntimeError("Đã chọn GPU nhưng PyTorch CUDA không khả dụng cho VieNeu-TTS.")
-        backend, actual = ("pytorch", "GPU (CUDA)") if has_cuda else ("onnx", "CPU (ONNX)")
-    from vieneu import Vieneu
+    return load_vieneu("onnx", "float32", 1), "onnx", "float32", 1
+
+
+def run_vieneu(settings: dict[str, Any], segments: list[dict[str, Any]], output: Path) -> dict[str, Any]:
+    runtime = vieneu_model(settings)
+    try:
+        return synthesize_vieneu(settings, segments, output, runtime)
+    except RuntimeError as exc:
+        if runtime[1] != "pytorch" or not vieneu_fallback_allowed(settings, exc):
+            raise
+        vieneu_cpu_fallback(exc)
+    _VIENEU_MODELS.pop(runtime[1:], None)
+    del runtime
+    cpu_model = load_vieneu("onnx", "float32", 1)
+    return synthesize_vieneu(settings, segments, output, (cpu_model, "onnx", "float32", 1))
+
+
+def synthesize_vieneu(
+    settings: dict[str, Any], segments: list[dict[str, Any]], output: Path,
+    runtime: tuple[Any, str, str, int],
+) -> dict[str, Any]:
     import soundfile as sf
 
-    model = _VIENEU_MODELS.get(backend)
-    if model is None:
-        emit({"type": "progress", "value": 1, "message": "Đang nạp model VieNeu-TTS…"})
-        model = Vieneu(backend=backend)
-        _VIENEU_MODELS[backend] = model
+    model, backend, dtype, batch_size = runtime
+    precision = {"float32": "FP32", "float16": "FP16", "bfloat16": "BF16"}[dtype]
+    actual = "GPU (CUDA)" if backend == "pytorch" else "CPU (ONNX)"
+    actual = f"{actual} · {precision}"
+    sampling = {
+        "temperature": float(settings["temperature"]),
+        "top_k": int(settings["top_k"]),
+        "top_p": float(settings["top_p"]),
+    }
     files: list[str] = []
     segment_results: list[dict[str, Any]] = []
     speed = float(settings["speed"])
@@ -241,7 +307,7 @@ def run_vieneu(settings: dict[str, Any], segments: list[dict[str, Any]], output:
         voice_name = profile["voice"] or "Default"
         target = output / f"segment_{int(item['id']):04d}.wav"
         temporary = output / f"segment_{int(item['id']):04d}.source.wav"
-        kwargs: dict[str, Any] = {"text": str(item["text"])}
+        kwargs: dict[str, Any] = {"text": str(item["text"]), **sampling}
         if reference:
             kwargs["ref_audio"] = reference
         elif voice_name != "Default":
@@ -249,7 +315,7 @@ def run_vieneu(settings: dict[str, Any], segments: list[dict[str, Any]], output:
         cache_key = hashlib.sha256(json.dumps({
             "text": str(item["text"]), "model": "VieNeu-TTS v3 Turbo",
             "backend": backend, "voice": voice_name, "reference": reference or "",
-            "speed": speed,
+            "speed": speed, "dtype": dtype, "batch_size": batch_size, **sampling,
         }, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         cached = cache_root / f"{cache_key}.wav"
         cache_hit = cached.is_file() and validate_wav(cached)[0] == "valid"
@@ -278,7 +344,8 @@ def run_vieneu(settings: dict[str, Any], segments: list[dict[str, Any]], output:
         segment_results.append(
             segment_result(
                 item, VIENEU_PROVIDER, "VieNeu-TTS v3 Turbo", voice_name, reference or "", actual,
-                {"validation_mode": "deep" if deep_validation else "fast",
+                {**sampling, "dtype": dtype, "batch_size": batch_size,
+                 "validation_mode": "deep" if deep_validation else "fast",
                  "validation_status": "valid", "cache_hit": cache_hit,
                  "processing_time": round(time.perf_counter() - started, 4)},
             )
@@ -492,22 +559,7 @@ def preload_models(request: dict[str, Any]) -> None:
     settings = with_defaults(StepId.TTS, {**dict(request.get("settings", {})), "provider": provider})
     emit({"type": "progress", "value": 5, "message": f"Đang khởi tạo {provider}…"})
     if provider == VIENEU_PROVIDER:
-        requested = str(settings["device"])
-        if requested == "CPU":
-            backend = "onnx"
-        else:
-            try:
-                import torch
-                has_cuda = bool(torch.cuda.is_available())
-            except ImportError:
-                has_cuda = False
-            if requested == "GPU" and not has_cuda:
-                raise RuntimeError("Đã chọn GPU nhưng CUDA không khả dụng cho VieNeu-TTS.")
-            backend = "pytorch" if has_cuda else "onnx"
-        if backend not in _VIENEU_MODELS:
-            emit({"type": "progress", "value": 20, "message": f"Đang nạp VieNeu-TTS ({backend})…"})
-            from vieneu import Vieneu
-            _VIENEU_MODELS[backend] = Vieneu(backend=backend)
+        vieneu_model(settings)
     elif provider == PIPER_PROVIDER:
         from piper import PiperVoice
         profiles = [settings.get("shared_speaker_profile", {})]

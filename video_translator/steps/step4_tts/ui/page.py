@@ -5,15 +5,25 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from video_translator.common.models import StepId, StepResult
+from video_translator.config.tts_preferences import (
+    VIENEU_DEVICE_MODES,
+    VIENEU_GPU_DTYPES,
+    set_vieneu_runtime_preferences,
+    vieneu_runtime_preferences,
+)
 from video_translator.ui.specs import StepSpec
 from video_translator.ui.tts_preview_dialog import TtsPreviewDialog
 from video_translator.ui.steps.base import StepPage
@@ -40,7 +50,41 @@ class TextToSpeechStepPage(StepPage):
             lambda: self.run_from_here_requested.emit(self.spec.step.value)
         )
         header.addWidget(self.rerun_chain_button)
+        runtime_button = QPushButton("VieNeu-TTS theo máy")
+        runtime_button.clicked.connect(self._edit_vieneu_runtime)
+        header.addWidget(runtime_button)
         return header
+
+    def _edit_vieneu_runtime(self) -> None:
+        device, dtype, batch_size = vieneu_runtime_preferences()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Thiết lập VieNeu-TTS theo máy")
+        form = QFormLayout(dialog)
+        devices = QComboBox()
+        for label, value in zip(("Theo project", "Tự động", "CPU", "GPU"), VIENEU_DEVICE_MODES):
+            devices.addItem(label, value)
+        devices.setCurrentIndex(devices.findData(device))
+        precisions = QComboBox()
+        for label, value in zip(("FP32", "FP16", "BF16"), VIENEU_GPU_DTYPES):
+            precisions.addItem(label, value)
+        precisions.setCurrentIndex(precisions.findData(dtype))
+        batch = QSpinBox()
+        batch.setRange(1, 32)
+        batch.setValue(batch_size)
+        form.addRow("Thiết bị", devices)
+        form.addRow("Độ chính xác GPU", precisions)
+        form.addRow("Số đoạn mỗi batch GPU", batch)
+        note = QLabel("Tự động dùng CPU ONNX FP32 nếu CUDA không khả dụng hoặc gặp lỗi GPU.")
+        note.setWordWrap(True)
+        form.addRow(note)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec():
+            set_vieneu_runtime_preferences(devices.currentData(), precisions.currentData(), batch.value())
 
     def _build_settings_column(self) -> QVBoxLayout:
         return super()._build_settings_column()

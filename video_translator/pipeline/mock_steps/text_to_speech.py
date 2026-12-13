@@ -230,6 +230,9 @@ def execute(
                     "noise_w_scale",
                     "volume",
                     "normalize_audio",
+                    "temperature",
+                    "top_k",
+                    "top_p",
                 )
                 if key in settings
             },

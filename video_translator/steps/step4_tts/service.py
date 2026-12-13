@@ -14,6 +14,8 @@ from uuid import uuid4
 from ...errors import UserFacingError
 from ...common.models import StepId
 from ...config.step_defaults import with_defaults
+from ...config.tts import VIENEU_PROVIDER
+from ...config.tts_preferences import vieneu_runtime_preferences
 from .providers import get_manifest
 
 ProgressCallback = Callable[[int, str], None]
@@ -263,6 +265,11 @@ class TextToSpeechService:
     def __init__(self, provider: str, settings: dict[str, object]) -> None:
         self.provider = provider
         self.settings = with_defaults(StepId.TTS, {**settings, "provider": provider})
+        if provider == VIENEU_PROVIDER:
+            device, dtype, batch_size = vieneu_runtime_preferences()
+            self.settings["vieneu_runtime_device"] = self.settings["device"] if device == "Project" else device
+            self.settings["vieneu_gpu_dtype"] = dtype
+            self.settings["vieneu_gpu_batch_size"] = batch_size
 
     @staticmethod
     def _repo_root() -> Path:

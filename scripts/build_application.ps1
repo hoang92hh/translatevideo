@@ -1,5 +1,5 @@
-param(
-    [ValidateSet("app", "setup")]
+﻿param(
+    [ValidateSet("app", "setup", "all")]
     [string]$Target = "app",
     [string]$Python = ".\environment\app\.venv\Scripts\python.exe"
 )
@@ -16,14 +16,16 @@ $buildRoot = Join-Path $repoRoot "build_application"
 $distRoot = Join-Path $buildRoot "release"
 New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
 
-if ($Target -eq "app") {
+if ($Target -in @("app", "all")) {
     & $Python -m PyInstaller --noconfirm --clean --onefile --windowed --name translatevideo `
         --icon (Join-Path $repoRoot "video_translator\assets\translanguage_icon.ico") `
         --add-data "$(Join-Path $repoRoot 'video_translator');video_translator" `
         --distpath $distRoot --workpath (Join-Path $buildRoot "work_app") `
         --specpath $buildRoot (Join-Path $repoRoot "scripts\translatevideo_launcher.py")
     if ($LASTEXITCODE -ne 0) { throw "Build translatevideo.exe thất bại" }
-} else {
+}
+
+if ($Target -in @("setup", "all")) {
     & $Python -m PyInstaller --noconfirm --clean --onefile --console --name setup `
         --add-data "$(Join-Path $repoRoot 'pyproject.toml');." `
         --distpath $distRoot --workpath (Join-Path $buildRoot "work_setup") `
@@ -31,20 +33,20 @@ if ($Target -eq "app") {
     if ($LASTEXITCODE -ne 0) { throw "Build setup.exe thất bại" }
 }
 
-foreach ($name in @("extension", "huong_dan_su_dung", "reference")) {
-    if (-not (Test-Path -LiteralPath (Join-Path $distRoot $name))) {
-        Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination (Join-Path $distRoot $name) -Recurse
+$releaseDirectories = [ordered]@{
+    extension = "extension"
+    huong_dan_su_dung = "huong_dan_su_dung"
+    reference = "reference"
+    tools = "tool"
+}
+foreach ($name in $releaseDirectories.Keys) {
+    $source = Join-Path $repoRoot $name
+    $destination = Join-Path $distRoot $releaseDirectories[$name]
+    New-Item -ItemType Directory -Force -Path $destination | Out-Null
+    Get-ChildItem -LiteralPath $source -Force | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $destination -Recurse -Force
     }
 }
-New-Item -ItemType Directory -Force -Path (Join-Path $distRoot "reference\prompt_template") | Out-Null
-Copy-Item -LiteralPath (Join-Path $repoRoot "reference\prompt_template\prompt_rut_gon.md") `
-    -Destination (Join-Path $distRoot "reference\prompt_template\prompt_rut_gon.md") -Force
-$videoPrompts = Join-Path $distRoot "reference\prompt_video"
-New-Item -ItemType Directory -Force -Path $videoPrompts | Out-Null
-Copy-Item -Path (Join-Path $repoRoot "reference\prompt_video\*") -Destination $videoPrompts -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot "api_keys.env.example") -Destination (Join-Path $distRoot "api_keys.env.example") -Force
-if (-not (Test-Path -LiteralPath (Join-Path $distRoot "tool"))) {
-    Copy-Item -LiteralPath (Join-Path $repoRoot "tools") -Destination (Join-Path $distRoot "tool") -Recurse
-}
 New-Item -ItemType Directory -Force -Path (Join-Path $distRoot "models") | Out-Null
 Write-Host "Đã cập nhật $Target tại $distRoot"

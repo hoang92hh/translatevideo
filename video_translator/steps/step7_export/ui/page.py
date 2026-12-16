@@ -144,6 +144,9 @@ class RenderStepPage(StepPage):
             components.append(f"Background {background_volume}%")
         if candidate.subtitle_file:
             components.append("Subtitle burn" if candidate.burned_subtitle else "Subtitle SRT")
+        video_codec = str(candidate.metadata.get("video_codec", "")).strip()
+        if video_codec:
+            components.append(video_codec)
         status = "Sẵn sàng" if Path(candidate.video_file).is_file() else "File không tồn tại"
         self.render_info.setText(
             f"{' + '.join(components)} · {candidate.duration_seconds:.2f}s · {status}\n"

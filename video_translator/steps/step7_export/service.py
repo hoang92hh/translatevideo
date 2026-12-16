@@ -315,7 +315,7 @@ class VideoRenderService:
     def _nvenc_available(self) -> tuple[bool, str]:
         probe = [
             self.ffmpeg.ffmpeg_path, "-hide_banner", "-loglevel", "error",
-            "-f", "lavfi", "-i", "color=c=black:s=16x16:r=1",
+            "-f", "lavfi", "-i", "color=c=black:s=256x256:r=1",
             "-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-",
         ]
         result = subprocess.run(
@@ -399,6 +399,7 @@ class VideoRenderService:
         video_timing_plan: dict[str, Any] | None = None,
         progress: ProgressCallback | None = None,
         *,
+        render_device: str = "GPU",
         blur_subtitle_region: tuple[float, float, float, float] | None = None,
         blur_subtitle_strength: int = 24,
         restore_subtitle_background: bool = False,
@@ -526,10 +527,19 @@ class VideoRenderService:
         command.extend(["-map", video_map, "-map", "[audio]"])
         if burn_subtitle and not video_label:
             command.extend(["-vf", subtitle_filter])
+        selected_device = "CPU" if str(render_device).upper() == "CPU" else "GPU"
         fallback_reason = ""
         if smart_copy:
             video_codec = "copy"
             video_options = ["-c:v", "copy"]
+        elif selected_device == "CPU":
+            video_codec = "libx264"
+            video_options = [
+                "-c:v", "libx264",
+                "-preset", "medium",
+                "-crf", "20",
+                "-pix_fmt", "yuv420p",
+            ]
         else:
             nvenc_ok, nvenc_reason = self._nvenc_available()
             video_codec = "h264_nvenc" if nvenc_ok else "libx264"
@@ -623,6 +633,7 @@ class VideoRenderService:
             "source_video_duration": duration,
             "extended_duration": output_duration,
             "video_codec": "stream-copy" if smart_copy else video_codec,
+            "render_device": selected_device,
             "audio_codec": "AAC",
             "smart_render": smart_copy,
             "render_time_seconds": round(elapsed_seconds, 3),

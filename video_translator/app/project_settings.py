@@ -394,6 +394,22 @@ class RenderSettings(QWidget):
         super().__init__()
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
+        device_card = Card("Thiết bị render", "Chọn bộ mã hóa video khi cần render lại khung hình.")
+        self.render_device = QComboBox()
+        self.render_device.addItem("GPU (NVENC)", "GPU")
+        self.render_device.addItem("CPU (libx264)", "CPU")
+        self.render_device.setToolTip(
+            "Chọn bộ mã hóa video khi cần render lại khung hình (khi có burn subtitle hoặc kéo dài thời lượng)."
+        )
+        device_label = QLabel("Thiết bị render")
+        device_label.setBuddy(self.render_device)
+        device_row = QHBoxLayout()
+        device_row.addWidget(device_label)
+        device_row.addWidget(self.render_device)
+        device_row.addStretch()
+        device_card.content_layout.addLayout(device_row)
+        root.addWidget(device_card)
+
         output_card = Card("Thành phần video", "Thiết lập chung áp dụng cho mọi video đầu ra trong batch.")
         voice_volume_control, self.voice_volume = self._volume_control(
             round(float(default_value(StepId.RENDER, "voice_volume")) * 100)
@@ -613,6 +629,7 @@ class RenderSettings(QWidget):
         return {
             "provider": default_value(StepId.RENDER, "provider"),
             "include_video": default_value(StepId.RENDER, "include_video"),
+            "render_device": str(self.render_device.currentData() or default_value(StepId.RENDER, "render_device")),
             "include_voice": default_value(StepId.RENDER, "include_voice"),
             "voice_volume": self.voice_volume.value() / 100,
             "include_original_voice": self.original_voice.isChecked(),
@@ -645,6 +662,9 @@ class RenderSettings(QWidget):
 
     def set_values(self, values: dict[str, Any]) -> None:
         values = with_defaults(StepId.RENDER, values)
+        device_value = str(values.get("render_device", default_value(StepId.RENDER, "render_device"))).upper()
+        device_index = self.render_device.findData("CPU" if device_value == "CPU" else "GPU")
+        self.render_device.setCurrentIndex(device_index if device_index >= 0 else 0)
         self.voice_volume.setValue(round(float(values["voice_volume"]) * 100))
         self.original_voice.setChecked(bool(values["include_original_voice"]))
         self.original_voice_volume.setValue(round(float(values["original_voice_volume"]) * 100))

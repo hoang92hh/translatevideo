@@ -206,6 +206,7 @@ def execute(
                 write_styled_ass(
                     styled_subtitle_output, cues, settings, video_width, video_height,
                 )
+        render_device = str(settings.get("render_device", "GPU")).upper()
         result = renderer.render(
             source_video_path=state.input_video,
             voice_track_path=build_candidate.audio_file,
@@ -219,6 +220,7 @@ def execute(
                 styled_subtitle_output if burn_subtitle else subtitle_output if create_subtitle else None
             ),
             burn_subtitle=burn_subtitle,
+            render_device="CPU" if render_device == "CPU" else "GPU",
             blur_subtitle_region=blur_region,
             blur_subtitle_strength=int(settings["subtitle_blur_strength"]) if blur_region is not None else 0,
             restore_subtitle_background=restore_background,

@@ -77,6 +77,7 @@ STEP_DEFAULTS: Mapping[StepId, Mapping[str, Any]] = {
     StepId.BUILD_AUDIO: {"provider": "FFmpeg Voice Timeline"},
     StepId.RENDER: {
         "provider": "FFmpeg Renderer", "include_video": True,
+        "render_device": "GPU",
         "include_voice": True, "voice_volume": 1.0,
         "include_original_voice": True, "original_voice_volume": 0.2,
         "include_background": True, "background_volume": 0.8,
